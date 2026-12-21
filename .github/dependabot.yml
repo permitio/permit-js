@@ -1,0 +1,42 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    versioning-strategy: increase
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7, semver-major-days: 14 }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: deps, prefix-development: deps-dev }
+    groups:
+      tooling:
+        patterns: ['typescript', 'oxlint', 'oxfmt', 'vitest', '@vitest/*', '@j178/prek']
+        update-types: [minor, patch]
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: deps }
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: deps }
+    groups:
+      hooks-minor-and-patch:
+        update-types: [minor, patch]
+      hooks-security:
+        applies-to: security-updates
+        patterns: ['*']

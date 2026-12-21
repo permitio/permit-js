@@ -1,0 +1,77 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "import", "unicorn"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "pedantic": "warn",
+    "style": "warn"
+  },
+  "ignorePatterns": ["dist/**", "coverage/**", "node_modules/**"],
+  "env": {
+    "builtin": true,
+    "node": true,
+    "vitest": true,
+    "browser": true
+  },
+  "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_"
+      }
+    ],
+    "curly": ["warn", "multi-line"],
+    "func-style": ["warn", "declaration", { "allowArrowFunctions": true }],
+    "id-length": ["warn", { "exceptions": ["_", "a", "b"], "exceptionPatterns": ["^[A-Z]$"] }],
+    // `import { type A }` alone still loads the module at run time; `import type` does not.
+    "import/consistent-type-specifier-style": ["warn", "prefer-top-level-if-only-type-imports"],
+    "max-params": ["warn", 5],
+    "no-underscore-dangle": ["warn", { "allow": ["_permit"] }],
+    "one-var": ["warn", "never"],
+    "sort-imports": ["warn", { "ignoreCase": true, "ignoreDeclarationSort": true }],
+    // Keep named exports, native JSON nulls and public interface signatures.
+    "capitalized-comments": "off",
+    "import/exports-last": "off",
+    "import/group-exports": "off",
+    "import/no-named-export": "off",
+    "import/no-nodejs-modules": "off",
+    "import/prefer-default-export": "off",
+    "init-declarations": "off",
+    "prefer-named-capture-group": "off",
+    "require-await": "off",
+    "unicorn/no-null": "off",
+    // Tests explicitly pass undefined to check default arguments.
+    "unicorn/no-useless-undefined": ["warn", { "checkArguments": false }],
+    // Preserve wire field order and allow literal fixtures and descriptive tests.
+    "max-classes-per-file": "off",
+    "max-lines": "off",
+    "max-lines-per-function": "off",
+    "max-statements": "off",
+    "no-magic-numbers": "off",
+    "no-ternary": "off",
+    "sort-keys": "off",
+    "typescript/parameter-properties": "off",
+    "unicorn/catch-error-name": ["warn", { "ignore": ["^(?:cause|caught|failure)$"] }],
+    "unicorn/no-await-expression-member": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*.ts", "test/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [".", "..", "./**", "../**"],
+                "message": "Use #src/ absolute imports."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "isolatedDeclarations": false },
+  "include": ["*.mts", "*.cts"]
+}

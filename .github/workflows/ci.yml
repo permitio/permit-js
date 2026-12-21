@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref ||
+    github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  check:
+    name: Validate SDK (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22.24.0', '24.24.0', '26.15.0']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        env:
+          npm_config_ignore_scripts: 'true'
+        with:
+          run_install: false
+      - name: Audit the full lockfile and a clean runtime resolution
+        run: node .github/scripts/audit.mjs
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run all local hooks and online workflow audits
+        if: startsWith(matrix.node, '24.')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm exec prek run --all-files --show-diff-on-failure
+      - name: Test the CI and notification scripts
+        if: startsWith(matrix.node, '24.')
+        run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.ts
+      - name: Test, build and validate the archive as a consumer
+        run: bash .github/scripts/check-sdk.sh
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  secret-scan:
+    name: Scan new commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/install-gitleaks.sh
+      - name: Require a complete, redacted secret scan
+        env:
+          SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SCAN_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash .github/scripts/scan-commits.sh
+
+  CI:
+    name: CI
+    if: always()
+    needs: [check, dependency-review, secret-scan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail on unsuccessful, cancelled or unexpectedly skipped checks
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e --arg event "$GITHUB_EVENT_NAME" 'to_entries | length > 0 and all(.[];
+            .value.result == (if .key == "dependency-review" and $event == "push"
+              then "skipped" else "success" end))' <<< "$RESULTS"
+
+  alert:
+    name: Report a failed main build
+    needs: [CI]
+    if: always() && github.event_name == 'push' && needs.CI.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Send the failed CI run to Slack
+        env:
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          if [[ -z $WEBHOOK && $GITHUB_REPOSITORY != permitio/permit-js ]]; then
+            echo "::notice::No Slack webhook configured in this fork."
+            exit 0
+          fi
+          [[ $WEBHOOK =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]] ||
+            { echo "::error::Check PERMITIO_RND_SLACK_WEBHOOK_URL"; exit 1; }
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg run "$url" \
+            '{text: ":rotating_light: \($repo) CI did not pass on main. <\($run)|View run>"}' |
+            curl --fail --silent --show-error --max-time 10 --proto '=https' \
+              --header 'Content-Type: application/json' --data-binary @- \
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null

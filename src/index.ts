@@ -1,7 +1,16 @@
-import { permit } from "./permit";
-import {LoginMethod, LoginInterface, ApproveInterface, FoAzInterface, Elements, Proxy, getInterface, postInterface, putInterface, deleteInterface, patchInterface, PermitProxy} from "./types";
-
-export { ApproveError } from "./elements";
-export { LoginMethod, LoginInterface, ApproveInterface, FoAzInterface, Elements, Proxy, getInterface, postInterface, putInterface, deleteInterface, patchInterface, PermitProxy };
-
-export default permit;
+export { permit as default } from '#src/permit';
+export { ApproveError } from '#src/elements';
+export { LoginMethod } from '#src/types';
+export type {
+  ApproveInterface,
+  Elements,
+  FoAzInterface,
+  LoginInterface,
+  PermitProxy,
+  Proxy,
+  deleteInterface,
+  getInterface,
+  patchInterface,
+  postInterface,
+  putInterface,
+} from '#src/types';
