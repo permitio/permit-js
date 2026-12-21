@@ -1,17 +1,105 @@
-# permit-js
+# Permit Elements for JavaScript
 
-Permit-JS helps you use Permit ablities inside your own application
+Use `@permitio/permit-js` to sign users into [Permit Elements][overview],
+embed a permissions UI in your application, and end the session when users sign out. The SDK
+runs in the browser and includes TypeScript declarations.
 
-## how to use Permit Elements?
+## Install
 
-In order to embed Permit Elements inside your own application you need to:
-1. Create Element config inside permit UI at https://app.permit.io/elements
-2. Get the code with the get code button
-3. Add this SDK into your own app using npm i --save @permitio/permit-js / yarn add @permitio/permit-js
-4. Import the permit instance with import permit from '@permitio/permit-js'; on your main page (the sooner the better)
-5. Login your users at permit (details instructions can be found at https://docs.permit.io/elements)
-6. Add the Iframe code you have copied from the get code button at stage 2
-7. WIN! you now have new elements inside your own application!
+```sh
+npm install @permitio/permit-js
+```
 
+## Embed an Element
 
-For more details check out owr docs site https://docs.permit.io
+1. [Create an Element][embed] and copy the iframe URL from **Get code**. Sync the user to
+   Permit and assign a role in the tenant you want to show.
+2. Follow the [login guide][login] to connect your app's authentication to Permit.
+   The example below assumes a cookie-authenticated backend route at
+   `/api/permit/login`. It must check the signed-in user's access to the tenant and redirect
+   the login iframe to the Elements login URL. Keep the Permit API key on your server.
+3. Place a container in your page and run the following code on the client after sign-in.
+   Replace the example tenant and URL with your own values from trusted app configuration.
+
+```html
+<div id="permissions"></div>
+```
+
+```js
+import permit, { LoginMethod } from '@permitio/permit-js';
+
+const container = document.getElementById('permissions');
+
+try {
+  await permit.elements.login({
+    loginMethod: LoginMethod.cookie,
+    loginUrl: '/api/permit/login',
+    tenant: 'example-tenant',
+  });
+
+  const frame = document.createElement('iframe');
+  frame.title = 'Manage permissions';
+  frame.src = 'https://example.invalid/replace-with-your-element-url';
+  frame.width = '100%';
+  frame.height = '600';
+  container.replaceChildren(frame);
+} catch {
+  container.textContent = 'Could not open permissions. Please sign in again.';
+}
+```
+
+The SDK uses a separate, hidden iframe for login. Waiting for `login()` before loading the
+visible Element lets it use the authenticated session. When switching tenants, remove the
+Element and log out before the next login.
+
+```js
+container.replaceChildren();
+await permit.elements.logout();
+```
+
+Also end your application's own session when the user signs out.
+
+## Choose a login method
+
+| `LoginMethod` | When to use it | Inputs |
+| --- | --- | --- |
+| `cookie` | Your backend recognizes a session cookie | `loginUrl`, optional `tenant` |
+| `bearer` | Your backend accepts a user bearer token | `loginUrl`, `token` |
+| `header` | Your backend needs custom authentication headers | `loginUrl`, `headers` |
+| `frontendOnly` | You configured JWT validation in Permit | `envId`, `userJwt`, `tenant` |
+| `supportsPrivateBrowser` | Embedded cookies are blocked | `loginUrl`, `elementIframeUrl` |
+
+- For `frontendOnly`, use the environment ID shown in the dashboard.
+- For `supportsPrivateBrowser`, use the [private browsing setup][login]. Include
+  `elementsToken=true` in the iframe URL, mount the iframe and pass its exact `src` as
+  `elementIframeUrl`. The login promise resolves when the backend returns the Element token.
+  The SDK then forwards the token to the iframe.
+- For a self-hosted deployment, set `permitApiUrl` to the deployment's API URL so the SDK
+  can recognize its embed origin.
+
+If the frame stays blank, see [Troubleshoot Permit Elements][help].
+
+## Develop locally
+
+Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`.
+
+```sh
+pnpm audit --audit-level=moderate
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm test
+pnpm build
+pnpm test:consumer
+```
+
+See [Contributing][contribute] for checks and packaging, the [changelog][changes]
+for past releases, and the [security policy][security] to report a vulnerability.
+
+[MIT license](LICENSE)
+
+[overview]: https://docs.permit.io/embeddable-uis/overview/
+[embed]: https://docs.permit.io/embeddable-uis/embedding-elements/
+[login]: https://docs.permit.io/embeddable-uis/element-login/
+[help]: https://docs.permit.io/embeddable-uis/troubleshooting/
+[contribute]: https://github.com/permitio/permit-js/blob/main/CONTRIBUTING.md
+[changes]: https://github.com/permitio/permit-js/blob/main/CHANGELOG.md
+[security]: https://github.com/permitio/permit-js/blob/main/SECURITY.md

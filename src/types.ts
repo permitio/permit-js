@@ -1,4 +1,3 @@
-
 export enum LoginMethod {
   bearer = 'bearer',
   header = 'header',
@@ -8,14 +7,15 @@ export enum LoginMethod {
 }
 
 export interface LoginInterface {
-  loginMethod: LoginMethod
-  loginUrl?: string
-  tenant?: string
-  token?: string
-  headers?: Record<string, string>
-  userJwt?: string
-  envId?: string
-  userKeyClaim?: string
+  loginMethod: LoginMethod;
+  loginUrl?: string;
+  tenant?: string;
+  token?: string;
+  headers?: Record<string, string>;
+  userJwt?: string;
+  /** Environment key or UUID for frontendOnly login. */
+  envId?: string;
+  userKeyClaim?: string;
   /**
    * The deployment's API URL (http or https). Login answers are accepted from its embed
    * origin (`<env id>.embed.<its host>`, or the API URL's own origin on localhost or an IP
@@ -24,39 +24,39 @@ export interface LoginInterface {
    * the page's root; one trailing `/` is dropped) is accepted too; success answers are then
    * taken from Permit SaaS origins only.
    */
-  permitApiUrl?: string
+  permitApiUrl?: string;
   /**
    * More origins a login error answer is accepted from, e.g. the origin of a self-hosted
    * deployment's login error page. Each entry must be an http(s) URL; only its origin is
    * compared. A success answer is never taken from them.
    */
-  trustedOrigins?: readonly string[]
-  elementIframeUrl?: string
+  trustedOrigins?: readonly string[];
+  elementIframeUrl?: string;
 }
 
 export interface ApproveInterface {
-  inviteCode: string
-  email: string
-  token: string
-  envId: string
-  user_key_claim?: string
+  inviteCode: string;
+  email: string;
+  token: string;
+  envId: string;
+  user_key_claim?: string;
   /**
    * @deprecated approve() still sends it, but it is not applied: a user the approval
    * creates starts with no attributes, and an existing user keeps its own. Set a user's
    * attributes from your backend, with an API key, through the Permit users API.
    */
-  attributes?: Object
+  attributes?: object;
   /**
    * The deployment's API URL (http or https). Defaults to that of the deployment that
    * answered the last successful login, or Permit SaaS. approve() does not wait for a login
    * still running, so pass it when a login may not have finished.
    */
-  permitApiUrl?: string
+  permitApiUrl?: string;
 }
 
 export interface FoAzInterface {
-  proxyId: string
-  token: string
+  proxyId: string;
+  token: string;
 }
 
 export interface Elements {
@@ -71,7 +71,7 @@ export interface Elements {
    * gets no answer within 3 seconds of being added (e.g. a deployment other than Permit SaaS
    * did not pass permitApiUrl).
    */
-  login: ({}: LoginInterface) => Promise<boolean>
+  login: (options: LoginInterface) => Promise<boolean>;
   /**
    * Approves the invite `inviteCode` with the invitee's `token`, and resolves to the answer's
    * JSON body (an empty string for an empty one). Rejects with a plain Error, before any
@@ -80,17 +80,17 @@ export interface Elements {
    * package), whose `status` is the HTTP status of an error answer and `detail` the backend's
    * reason.
    */
-  approve: ({inviteCode, email, token, envId, attributes}: ApproveInterface) => Promise<any>
+  approve: (options: ApproveInterface) => Promise<any>;
   /**
    * Runs after any login() or logout() still running. Resolves true once the logout URL
    * (logoutUrl, or that of the session this page logged in) has loaded or after 10 seconds,
    * or false when no session is known here to end. Rejects if its iframe can't be added.
    */
-  logout: (logoutUrl?: string) => Promise<boolean>
+  logout: (logoutUrl?: string) => Promise<boolean>;
 }
 
 export interface Proxy {
-  getProxy: ({}: FoAzInterface) => PermitProxy
+  getProxy: (options: FoAzInterface) => PermitProxy;
 }
 
 export interface getInterface {
@@ -127,20 +127,15 @@ export interface patchInterface {
   headers?: any;
 }
 
-
 export interface PermitProxy {
-  get: ({}: getInterface) => Promise<any>
-  post: ({}: postInterface) => Promise<any>
-  put: ({}: putInterface) => Promise<any>
-  delete: ({}: deleteInterface) => Promise<any>
-  patch: ({}: patchInterface) => Promise<any>
+  get: (options: getInterface) => Promise<any>;
+  post: (options: postInterface) => Promise<any>;
+  put: (options: putInterface) => Promise<any>;
+  delete: (options: deleteInterface) => Promise<any>;
+  patch: (options: patchInterface) => Promise<any>;
 }
 
 export interface Permit {
-  elements: Elements
-  proxy: Proxy
-}
-
-declare global {
-  interface Window { _permit: Permit;}
+  elements: Elements;
+  proxy: Proxy;
 }
