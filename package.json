@@ -60,7 +60,7 @@
   },
   "devDependencies": {
     "@j178/prek": "0.6.1",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
