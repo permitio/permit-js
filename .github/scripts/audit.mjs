@@ -9,7 +9,7 @@ const levels = ['info', 'low', 'moderate', 'high', 'critical'];
  * Combine unique pnpm advisories without treating missing evidence as a clean scan.
  *
  * @param {object[]} scans Each result contains the process status and decoded pnpm JSON.
- * @returns {object} The combined report consumed by the weekly notification.
+ * @returns {object} The combined report that the weekly Slack message reads.
  */
 export function combine(scans) {
   const advisories = Object.create(null);

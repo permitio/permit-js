@@ -9,6 +9,6 @@ Check the public types in `src/types.ts` alongside changes to Elements or proxy 
   Run `pnpm build` before `pnpm test:consumer` to exercise the built package.
 - Test failure paths as well as successful login, logout and invitation approval. Preserve
   origin and frame checks. Never include real credentials or log authentication data.
-- For workflow changes, run the checks in [CONTRIBUTING.md](CONTRIBUTING.md). Use local
-  previews for notifications and leave the output untracked.
+- For workflow changes, run the checks in [CONTRIBUTING.md](CONTRIBUTING.md). Its section on
+  Slack messages says how to change one and try it without posting.
 - Keep generated files, releases and tags out of routine maintenance changes.

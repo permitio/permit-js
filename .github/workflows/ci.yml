@@ -47,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: pnpm exec prek run --all-files --show-diff-on-failure
-      - name: Test the CI and notification scripts
+      - name: Test the CI scripts
         if: startsWith(matrix.node, '24.')
         run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.ts
       - name: Test, build and validate the archive as a consumer
@@ -108,19 +108,24 @@ jobs:
     permissions: {}
     steps:
       - name: Send the failed CI run to Slack
+        id: post
+        if: always()
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d # v1.0.0
+        with:
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          config: |
+            { "title": "CI" }
+      # The action did not start, so nothing was posted. See the last step of security.yml.
+      - name: Post that the message was not posted
+        if: always() && steps.post.outputs.outcome == ''
         env:
           WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          TEXT: ":rotating_light: ${{ github.repository }} CI did not pass on main."
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          set -euo pipefail
-          if [[ -z $WEBHOOK && $GITHUB_REPOSITORY != permitio/permit-js ]]; then
-            echo "::notice::No Slack webhook configured in this fork."
-            exit 0
-          fi
-          [[ $WEBHOOK =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]] ||
-            { echo "::error::Check PERMITIO_RND_SLACK_WEBHOOK_URL"; exit 1; }
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg run "$url" \
-            '{text: ":rotating_light: \($repo) CI did not pass on main. <\($run)|View run>"}' |
-            curl --fail --silent --show-error --max-time 10 --proto '=https' \
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
               --header 'Content-Type: application/json' --data-binary @- \
               --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null

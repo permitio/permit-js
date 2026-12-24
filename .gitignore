@@ -4,7 +4,6 @@ coverage/
 *.tsbuildinfo
 *.tgz
 *.log
-slack-previews/
 
 .env*
 !.env.example
