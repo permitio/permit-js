@@ -27,8 +27,7 @@
   "types": "./dist/index.d.ts",
   "imports": {
     "#src/*": "./src/*.ts",
-    "#scripts/*.mjs": "./.github/scripts/*.mjs",
-    "#scripts/*": "./.github/scripts/*.ts"
+    "#scripts/*.mjs": "./.github/scripts/*.mjs"
   },
   "exports": {
     ".": {

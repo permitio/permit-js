@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
@@ -116,4 +118,121 @@ test('missing secret scan endpoints cannot silently pass', () => {
   });
   assert.equal(scan.status, 2);
   assert.match(scan.stderr.toString(), /available commits|full history/u);
+});
+
+const team = 'PERMITIO_RND_SLACK_WEBHOOK_URL';
+const security = 'PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL';
+const messages = [
+  { file: 'ci.yml', id: 'alert', message: 'checks', webhook: team },
+  { file: 'js_sdk_publish.yaml', id: 'notify', message: 'release', webhook: team },
+  { file: 'security.yml', id: 'notify', message: 'security-scan', webhook: security },
+].map((entry) => {
+  const job = workflows[entry.file].jobs[entry.id];
+  return { ...entry, job, post: job.steps.find(({ id }) => id === 'post'), last: job.steps.at(-1) };
+});
+const expression = (code) => `\${{ ${code} }}`;
+const condition = ({ if: code = '' }) => code.replace(/^\$\{\{ (.*) \}\}$/u, '$1');
+
+test('only the Slack jobs read a webhook, and each posts with the pinned action', () => {
+  for (const [file, { jobs }] of Object.entries(workflows)) {
+    const entry = messages.find((candidate) => candidate.file === file);
+    const reads = JSON.stringify(jobs).match(/\w*SLACK_WEBHOOK_URL/gu) ?? [];
+    assert.deepEqual(reads, entry ? [entry.webhook, entry.webhook] : [], file);
+    const posts = Object.values(jobs)
+      .flatMap(({ steps }) => steps)
+      .filter(({ uses }) => /slack/iu.test(uses ?? ''));
+    assert.deepEqual(posts, entry ? [entry.post] : [], file);
+  }
+  for (const { post } of messages) {
+    assert.match(post.uses, /^permitio\/actions\/slack-notify@[\da-f]{40}$/u);
+  }
+});
+
+for (const { file, id, message, webhook, job, post, last } of messages) {
+  test(`${file} posts whatever came before, and a refused post fails the job`, () => {
+    assert.equal(post.with['webhook-url'], expression(`secrets.${webhook}`));
+    assert.equal(post.with.message, message);
+    assert.equal(post.with.needs, expression('toJSON(needs)'));
+    assert.equal(post.with['dry-run'], undefined);
+    for (const part of [job, ...job.steps]) assert.match(condition(part), /^always\(\)/u);
+    for (const part of [job, post, last]) assert.equal(part['continue-on-error'], undefined);
+    if (id !== 'notify') return;
+    const others = Object.keys(workflows[file].jobs).filter((name) => name !== id);
+    assert.deepEqual(new Set(job.needs), new Set(others));
+  });
+
+  // The action refuses an unknown name only when the workflow runs.
+  test(`${file} reports every job it needs and names only outputs that exist`, () => {
+    const { parts, jobs = parts ?? [] } = JSON.parse(post.with.config);
+    const named = jobs.map((part) => part.job).filter(Boolean);
+    assert.deepEqual(named, message === 'checks' ? [] : job.needs);
+    const steps = new Set(job.steps.map((step) => step.id));
+    for (const { step } of jobs) assert.ok(!step || steps.has(step), step);
+    const names = post.with.config.matchAll(/\{needs\.(?<need>[\w-]+)\.outputs\.(?<name>\w+)\}/gu);
+    for (const { groups } of names) {
+      assert.ok(groups.name in workflows[file].jobs[groups.need].outputs, groups.name);
+    }
+  });
+
+  test(`${file} ends with a text of its own for an action that did not start`, () => {
+    assert.equal(condition(last), "always() && steps.post.outputs.outcome == ''");
+    assert.equal(last.env.WEBHOOK, expression(`secrets.${webhook}`));
+    assert.equal(last.run, messages[0].last.run);
+    // Nothing escapes the text, so it holds no branch, tag or other text from outside.
+    const values = last.env.TEXT.matchAll(/\$\{\{ (?<code>.*?) \}\}/gu);
+    for (const { groups } of values) {
+      assert.match(groups.code, /^(?:github\.repository|needs\.\w+\.result)$/u);
+    }
+  });
+}
+
+test('the weekly message reads the report that the audit job saves', () => {
+  const { audit, notify } = workflows['security.yml'].jobs;
+  const upload = audit.steps.find(({ uses }) => uses?.startsWith('actions/upload-artifact@'));
+  const download = notify.steps.find(({ id }) => id === 'download');
+  assert.equal(upload.with.path, `${expression('runner.temp')}/audit.json`);
+  assert.equal(download['continue-on-error'], true);
+  assert.deepEqual(download.with, {
+    name: upload.with.name,
+    path: `${expression('runner.temp')}/audit`,
+  });
+  const { parts } = JSON.parse(notify.steps.find(({ id }) => id === 'post').with.config);
+  assert.equal(parts[0].file, '{env.RUNNER_TEMP}/audit/audit.json');
+});
+
+test('the last step keeps the webhook off the command line and fails when Slack refuses', () => {
+  const webhook = 'https://hooks.slack.com/services/T000/B000/planted';
+  const curl = `#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$@" >"$OUT/args"
+cat "\${!#}" >"$OUT/config"
+cat >"$OUT/payload"
+exit "$STATUS"
+`;
+  for (const status of [0, 22]) {
+    const out = mkdtempSync(join(tmpdir(), 'slack-step-'));
+    try {
+      writeFileSync(join(out, 'curl'), curl, { mode: 0o755 });
+      const step = spawnSync('bash', ['-euo', 'pipefail', '-c', messages[0].last.run], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${out}:${process.env.PATH}`,
+          OUT: out,
+          STATUS: String(status),
+          WEBHOOK: webhook,
+          TEXT: 'The "scan" failed.',
+          RUN: 'https://github.com/run',
+        },
+      });
+      const read = (name) => readFileSync(join(out, name), 'utf8');
+      assert.equal(step.status, status);
+      assert.deepEqual(JSON.parse(read('payload')), {
+        text: 'The "scan" failed. <https://github.com/run|View the run>',
+      });
+      assert.equal(read('config'), `url = "${webhook}"\n`);
+      assert.ok(!(read('args') + step.stdout + step.stderr).includes(webhook));
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }
 });
