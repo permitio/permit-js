@@ -1,141 +1,219 @@
-export enum LoginMethod {
-  bearer = 'bearer',
-  header = 'header',
-  cookie = 'cookie',
-  frontendOnly = 'frontendOnly',
-  supportsPrivateBrowser = 'supportsPrivateBrowser',
+/**
+ * How the page proves who the user is. `LoginMethod.bearer` and `'bearer'` are the same value.
+ */
+export const LoginMethod = {
+  /** Your login route knows the user by its own session cookie. The default. */
+  cookie: 'cookie',
+  /** Your login route takes `Authorization: Bearer <token>`. */
+  bearer: 'bearer',
+  /** Your login route takes your own headers. */
+  header: 'header',
+  /** No login route: Permit verifies the user's JWT with the environment's JWKS. */
+  frontendOnly: 'frontendOnly',
+  /** Your login route returns an Elements token, for browsers that refuse Permit's cookie. */
+  supportsPrivateBrowser: 'supportsPrivateBrowser',
+} as const;
+export type LoginMethod = (typeof LoginMethod)[keyof typeof LoginMethod];
+
+/**
+ * The two addresses of a deployment other than Permit's cloud. Pass both, or neither for the cloud.
+ * Every call takes them, so one object can hold them. Where one is left out, a call other than
+ * `login()` uses that of the last `login()` call in this page.
+ */
+export interface DeploymentOptions {
+  /**
+   * The deployment's API URL (http or https), or the address of a proxy that forwards to Permit's
+   * cloud: a path, or a full address. Only a `frontendOnly` login sends its request to a proxy.
+   * One that is not on the page's own origin needs `embedUrl: 'https://embed.permit.io'` with it.
+   * Default: `https://api.permit.io`.
+   */
+  permitApiUrl?: string | undefined;
+  /** Where the deployment serves the elements. Default: `https://embed.permit.io`. */
+  embedUrl?: string | undefined;
 }
 
-export interface LoginInterface {
-  loginMethod: LoginMethod;
-  loginUrl?: string;
-  tenant?: string;
-  token?: string;
-  headers?: Record<string, string>;
-  userJwt?: string;
-  /** Environment key or UUID for frontendOnly login. */
-  envId?: string;
-  userKeyClaim?: string;
+export interface CookieLogin extends DeploymentOptions {
+  loginMethod?: typeof LoginMethod.cookie | undefined;
+  /** Your GET route. It redirects to the `redirect_url` that the server SDK's `loginAs` gave. */
+  loginUrl: string;
   /**
-   * The deployment's API URL (http or https). Login answers are accepted from its embed
-   * origin (`<env id>.embed.<its host>`, or the API URL's own origin on localhost or an IP
-   * address), so a deployment other than Permit SaaS must pass it. A path on the page's
-   * origin (e.g. `/permit-api`, a same-origin proxy for a frontendOnly login, or `/` for
-   * the page's root; one trailing `/` is dropped) is accepted too; success answers are then
-   * taken from Permit SaaS origins only.
+   * Added to `loginUrl` as the query parameter `tenant`. Not together with a `tenant` parameter
+   * in `loginUrl`.
    */
-  permitApiUrl?: string;
-  /**
-   * More origins a login error answer is accepted from, e.g. the origin of a self-hosted
-   * deployment's login error page. Each entry must be an http(s) URL; only its origin is
-   * compared. A success answer is never taken from them.
-   */
-  trustedOrigins?: readonly string[];
-  elementIframeUrl?: string;
+  tenant?: string | undefined;
+  /** Not an option of a cookie login: set `loginMethod`. */
+  token?: undefined;
+  /** Not an option of a cookie login: set `loginMethod`. */
+  headers?: undefined;
+  /** Not an option of a cookie login: set `loginMethod`. */
+  userJwt?: undefined;
+  /** Not an option of a cookie login: set `loginMethod`. */
+  envId?: undefined;
 }
 
-export interface ApproveInterface {
-  inviteCode: string;
-  email: string;
+export interface BearerLogin extends DeploymentOptions {
+  loginMethod: typeof LoginMethod.bearer;
+  /** Your POST route. It answers `{ "url": <redirect_url of loginAs> }`. */
+  loginUrl: string;
+  /** Sent to `loginUrl` as `Authorization: Bearer <token>`. The SDK does not send it to Permit. */
   token: string;
+  /** Sent to `loginUrl` in the JSON body as `tenant`. */
+  tenant?: string | undefined;
+}
+
+export interface HeaderLogin extends DeploymentOptions {
+  loginMethod: typeof LoginMethod.header;
+  /** Your POST route. It answers `{ "url": <redirect_url of loginAs> }`. */
+  loginUrl: string;
+  /** Sent to `loginUrl`, and on to where it redirects. */
+  headers: Readonly<Record<string, string>>;
+  /** Sent to `loginUrl` in the JSON body as `tenant`. */
+  tenant?: string | undefined;
+}
+
+export interface FrontendOnlyLogin extends DeploymentOptions {
+  loginMethod: typeof LoginMethod.frontendOnly;
+  /** The signed-in user's JWT from your identity provider. Sent to Permit only. */
+  userJwt: string;
+  /** The environment's id (a UUID, with or without dashes). Not its key. */
   envId: string;
-  user_key_claim?: string;
-  /**
-   * @deprecated approve() still sends it, but it is not applied: a user the approval
-   * creates starts with no attributes, and an existing user keeps its own. Set a user's
-   * attributes from your backend, with an API key, through the Permit users API.
-   */
-  attributes?: object;
-  /**
-   * The deployment's API URL (http or https). Defaults to that of the deployment that
-   * answered the last successful login, or Permit SaaS. approve() does not wait for a login
-   * still running, so pass it when a login may not have finished.
-   */
-  permitApiUrl?: string;
+  /** Key or id of the tenant. */
+  tenant: string;
 }
 
-export interface FoAzInterface {
-  proxyId: string;
+export interface PrivateBrowserLogin extends DeploymentOptions {
+  loginMethod: typeof LoginMethod.supportsPrivateBrowser;
+  /** Your POST route. It answers `{ "url": <element_bearer_token of loginAs> }`. */
+  loginUrl: string;
+  /** Sent to `loginUrl` in the JSON body as `tenant`. */
+  tenant?: string | undefined;
+  /** Sent to `loginUrl` as `Authorization: Bearer <token>`. Not together with `headers`. */
+  token?: string | undefined;
+  /** Sent to `loginUrl`, and on to where it redirects. Not together with `token`. */
+  headers?: Readonly<Record<string, string>> | undefined;
+}
+
+export type LoginOptions =
+  | CookieLogin
+  | BearerLogin
+  | HeaderLogin
+  | FrontendOnlyLogin
+  | PrivateBrowserLogin;
+
+/** The addresses are read only together with `envId`. */
+export interface LogoutOptions extends DeploymentOptions {
+  /**
+   * The environment whose cookie session to end, by id. Needed when this page did not run
+   * `login()`, for example after a reload.
+   */
+  envId?: string | undefined;
+}
+
+/** What to show. The dashboard's Generate Code dialog shows `element` and `envId`. */
+export interface ElementOptions extends DeploymentOptions {
+  /** The element's key or id: the last part of the path of the dashboard's iframe `src`. */
+  element: string;
+  /** The environment's id (a UUID, with or without dashes). Not its key. */
+  envId: string;
+  /** Dark colours. Only User Management and Audit Log read it. */
+  darkMode?: boolean | undefined;
+  /** Access Request and Operation Approval: the tenant's key. */
+  tenantKey?: string | undefined;
+  /** Access Request on a resource: the resource's key. */
+  resourceKey?: string | undefined;
+  /** Elements on a resource instance: the instance's key. */
+  resourceInstanceKey?: string | undefined;
+}
+
+export interface MountedElement {
+  /** The iframe, to size it, style it or give it a `title` in the user's language. */
+  readonly iframe: HTMLIFrameElement;
+  /** Removes the iframe and stops handing it the session's token. Safe to call twice. */
+  readonly unmount: () => void;
+}
+
+/**
+ * Why a call failed. A minor release may add a code, so keep a default branch.
+ *
+ * - `INVALID_OPTIONS`: an option is missing, malformed, removed or unknown to the call. Nothing
+ *   was sent. Also `mount()` during a login or logout, or after one that left nobody logged in.
+ * - `UNSUPPORTED_ENVIRONMENT`: the call needs a browser page and there is none, or the page removed
+ *   the login frame.
+ * - `REQUEST_FAILED`: a request got no HTTP answer (network, CORS, Content-Security-Policy), or
+ *   Permit's API redirected it.
+ * - `TIMEOUT`: no answer within 10 seconds. In Firefox also a page that `frame-src` blocked.
+ * - `INVALID_RESPONSE`: an answer arrived that is not the one expected, or the login frame loaded a
+ *   page that gives none: a cookie login route that refused, or a page that `frame-src` blocked.
+ * - `USER_NOT_FOUND`, `TENANT_NOT_FOUND`, `FORBIDDEN_ACCESS`: Permit's reasons to refuse a login.
+ * - `LOGIN_REFUSED`: Permit refused for another reason, or your login route did, except that of a
+ *   cookie login.
+ * - `APPROVE_REFUSED`: Permit refused the approval. See `status` and `detail`.
+ */
+export type ElementsErrorCode =
+  | 'INVALID_OPTIONS'
+  | 'UNSUPPORTED_ENVIRONMENT'
+  | 'REQUEST_FAILED'
+  | 'TIMEOUT'
+  | 'INVALID_RESPONSE'
+  | 'USER_NOT_FOUND'
+  | 'TENANT_NOT_FOUND'
+  | 'FORBIDDEN_ACCESS'
+  | 'LOGIN_REFUSED'
+  | 'APPROVE_REFUSED';
+
+export interface ApproveOptions extends DeploymentOptions {
+  /** `invite_code` from the invitation link. */
+  inviteCode: string;
+  /** The invited email address. */
+  email: string;
+  /** The invited user's JWT, which Permit verifies with the environment's JWKS. */
   token: string;
+  /** The environment's id (a UUID, with or without dashes). Not its key. */
+  envId: string;
+}
+
+/** The Permit user that the approval created or updated. Other fields may be present. */
+export interface ApprovedUser {
+  readonly id: string;
+  readonly key: string;
+  readonly email?: string | null;
 }
 
 export interface Elements {
   /**
-   * Runs after any login() or logout() still running. Resolves true once connected or
-   * already connected; a supportsPrivateBrowser login resolves true once its login request
-   * returns, and then hands the token to the element iframe (isConnected stays false).
-   * Rejects with the error page's message (a string) on an error answer, and with an Error
-   * when an option the login method needs is missing, permitApiUrl is neither an http(s)
-   * URL nor a path on the page's origin, a trustedOrigins entry is not an http(s) URL, the
-   * login request fails or takes over 10 seconds, the login iframe can't be added, or it
-   * gets no answer within 3 seconds of being added (e.g. a deployment other than Permit SaaS
-   * did not pass permitApiUrl).
+   * True from a login that succeeded in this page until `logout()` or the next `login()`
+   * starts. Not a check that the session is still valid at Permit.
    */
-  login: (options: LoginInterface) => Promise<boolean>;
+  readonly isConnected: boolean;
   /**
-   * Approves the invite `inviteCode` with the invitee's `token`, and resolves to the answer's
-   * JSON body (an empty string for an empty one). Rejects with a plain Error, before any
-   * request, when envId is not a Permit environment id, permitApiUrl is not an http(s) URL or
-   * inviteCode is not an invite code; otherwise with an ApproveError (exported from the
-   * package), whose `status` is the HTTP status of an error answer and `detail` the backend's
-   * reason.
+   * Logs the user in and replaces the session of an earlier login in this page. Removes the
+   * mounted elements first. Runs after a `login()` or `logout()` that is still running.
+   * Rejects with an ElementsError.
    */
-  approve: (options: ApproveInterface) => Promise<any>;
+  readonly login: (options: LoginOptions) => Promise<true>;
   /**
-   * Runs after any login() or logout() still running. Resolves true once the logout URL
-   * (logoutUrl, or that of the session this page logged in) has loaded or after 10 seconds,
-   * or false when no session is known here to end. Rejects if its iframe can't be added.
+   * Removes the mounted elements and ends the session. Resolves true only when Permit
+   * confirmed that the session ended; false when there was none to end, when Permit did not
+   * confirm within 10 seconds, and always after a `supportsPrivateBrowser` login, whose token
+   * stays valid until it expires.
+   * Rejects only when its options are invalid or there is no page to end the session in.
    */
-  logout: (logoutUrl?: string) => Promise<boolean>;
+  readonly logout: (options?: LogoutOptions) => Promise<boolean>;
+  /**
+   * Shows an element in `container` and, after a `supportsPrivateBrowser` login, hands it the
+   * session's token. Call it after `login()` has resolved. Throws an ElementsError.
+   */
+  readonly mount: (container: HTMLElement, options: ElementOptions) => MountedElement;
+  /**
+   * The URL of an element, for an iframe you render yourself. Works without a browser. After a
+   * `supportsPrivateBrowser` login use `mount()`: only that hands the token to the element.
+   */
+  readonly elementUrl: (options: ElementOptions) => string;
+  /** Approves an invitation as the invited user. Rejects with an ElementsError. */
+  readonly approve: (options: ApproveOptions) => Promise<ApprovedUser>;
 }
 
-export interface Proxy {
-  getProxy: (options: FoAzInterface) => PermitProxy;
-}
-
-export interface getInterface {
-  url: string;
-  params?: any;
-  headers?: any;
-}
-
-export interface postInterface {
-  url: string;
-  data?: any;
-  params?: any;
-  headers?: any;
-}
-
-export interface putInterface {
-  url: string;
-  data?: any;
-  params?: any;
-  headers?: any;
-}
-
-export interface deleteInterface {
-  url: string;
-  data?: any;
-  params?: any;
-  headers?: any;
-}
-
-export interface patchInterface {
-  url: string;
-  data?: any;
-  params?: any;
-  headers?: any;
-}
-
-export interface PermitProxy {
-  get: (options: getInterface) => Promise<any>;
-  post: (options: postInterface) => Promise<any>;
-  put: (options: putInterface) => Promise<any>;
-  delete: (options: deleteInterface) => Promise<any>;
-  patch: (options: patchInterface) => Promise<any>;
-}
-
-export interface Permit {
-  elements: Elements;
-  proxy: Proxy;
+/** The default export of the package. */
+export interface PermitJs {
+  readonly elements: Elements;
 }
