@@ -279,6 +279,12 @@ test.each([
   ['//a.invalid', false],
   [String.raw`/\b.invalid`, false],
   [null, false],
+  // The path of a request can't follow a query or a fragment.
+  ['https://api.example.com/?region=eu', false],
+  ['https://api.example.com/#eu', false],
+  ['/permit-api?region=eu', false],
+  ['/permit-api?', false],
+  ['/permit-api#eu', false],
 ])('login refuses the permitApiUrl %p (connected: %p)', async (permitApiUrl, connected) => {
   const elements = new PermitElements();
   elements.isConnected = connected;
@@ -289,20 +295,35 @@ test.each([
       loginMethod: LoginMethod.cookie,
       permitApiUrl: permitApiUrl as string,
     }),
-  ).rejects.toThrow("login: permitApiUrl must be an http(s) URL or a path on this page's origin");
+  ).rejects.toThrow(
+    "login: permitApiUrl must be an http(s) URL or a path on this page's origin, " +
+      'without a query or fragment',
+  );
   expect(appended).toHaveLength(0);
   expect(listeners.size).toBe(0);
 });
 
-test('login puts the tenant in its URL as one query value', async () => {
-  const elements = new PermitElements();
-  elements.login({
-    loginUrl: 'https://app.example.com/login?a=1',
+test.each([
+  ['https://app.example.com/login', 'acme', 'https://app.example.com/login?tenant=acme'],
+  ['/login?a=1', 't&x=1', '/login?a=1&tenant=t%26x%3D1'],
+  ['/login#top?x', 'acme corp', '/login?tenant=acme%20corp#top?x'],
+  ['/login?a=1#top', 'acme', '/login?a=1&tenant=acme#top'],
+  // Every other byte stays, so that a query that the app has signed still matches.
+  [
+    '/login?embed&to=a%20b~*&sig=x%2By+z',
+    'acme',
+    '/login?embed&to=a%20b~*&sig=x%2By+z&tenant=acme',
+  ],
+  ['/login?tenant=old', 'acme', '/login?tenant=old&tenant=acme'],
+  ['/login?a=b%20c#top', undefined, '/login?a=b%20c#top'],
+])('a cookie login at %s for the tenant %s opens %s', (loginUrl, tenant, opened) => {
+  void new PermitElements().login({
     loginMethod: LoginMethod.cookie,
-    tenant: 't&x=1',
+    loginUrl,
+    ...(tenant === undefined ? {} : { tenant }),
   });
 
-  expect(appended[0].src).toBe('https://app.example.com/login?a=1&tenant=t%26x%3D1');
+  expect(appended[0].src).toBe(opened);
 });
 
 test("login resolves on the login iframe's answer", async () => {
@@ -995,6 +1016,39 @@ test.each([
     expect(sentRequests(fetchMock)[0]?.url).toBe(requested);
   },
 );
+
+test.each([
+  ['https://api.example.com', 'https://api.example.com'],
+  ['https://api.example.com/', 'https://api.example.com'],
+  ['https://gateway.example.com/permit', 'https://gateway.example.com/permit'],
+  ['https://gateway.example.com/permit/', 'https://gateway.example.com/permit'],
+])('a frontendOnly login with the permitApiUrl %s posts below %s', async (permitApiUrl, base) => {
+  const fetchMock = answerRequests({ redirect_url: 'https://app.example.com/frame' });
+  void new PermitElements().login({
+    loginMethod: LoginMethod.frontendOnly,
+    tenant: 't',
+    userJwt: 'jwt',
+    envId: ENV_ID,
+    permitApiUrl,
+  });
+  await flush();
+  expect(sentRequests(fetchMock).map(({ url }) => url)).toEqual([
+    `${base}/v2/auth/${ENV_ID}/elements_fe_login_as`,
+  ]);
+});
+
+test('a login with a path in its permitApiUrl takes the answer of that host', async () => {
+  const elements = new PermitElements();
+  const { login, iframe } = startLogin(elements, 'https://gateway.example.com/permit/');
+
+  post({
+    origin: `https://${ENV_ID}.embed.gateway.example.com`,
+    source: iframe.contentWindow,
+    data: { success: true, me: {} },
+  });
+
+  await expect(login).resolves.toBe(true);
+});
 
 test("a frontendOnly login takes a permitApiUrl that is a path on the page's origin", async () => {
   vi.stubGlobal('Request', PageRequest);

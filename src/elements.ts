@@ -17,8 +17,6 @@ const LOGOUT_WAIT_MS = 10_000;
 // aborted, closing its connection.
 const ERROR_BODY_READ_MS = 2000;
 const ENV_ID = /^[0-9a-f]{32}$/u;
-const ENV_KEY = /^[A-Za-z0-9_-]+$/u;
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
 /** An environment id as the embed host spells it (32 hex digits), or undefined. */
 function envIdHex(envId: unknown): string | undefined {
@@ -56,7 +54,7 @@ function trustedOrigin(entry: string): string {
  * resolves against the page; otherwise undefined. It names no deployment, so login success
  * answers are then taken from Permit SaaS origins only. The URL checked is the one
  * requested, since a path such as `//` followed by `/v2/auth/...` would leave the page's
- * origin.
+ * origin, and one with a query or fragment would take `/v2/auth/...` into it.
  */
 function pagePath(permitApiUrl: string): string | undefined {
   if (typeof permitApiUrl !== 'string' || !permitApiUrl.startsWith('/')) {
@@ -64,12 +62,44 @@ function pagePath(permitApiUrl: string): string | undefined {
   }
   const path = permitApiUrl.endsWith('/') ? permitApiUrl.slice(0, -1) : permitApiUrl;
   // Against two bases, since a value that names a host could match one of them.
-  const keepsOrigin = (base: string) => new URL(`${path}/v2/auth/`, base).origin === base;
+  const staysOn = (base: string) => {
+    const { origin, search, hash } = new URL(`${path}/v2/auth/`, base);
+    return origin === base && search === '' && hash === '';
+  };
   try {
-    return keepsOrigin('https://a.invalid') && keepsOrigin('https://b.invalid') ? path : undefined;
+    return staysOn('https://a.invalid') && staysOn('https://b.invalid') ? path : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the path of a login's request to `permitApiUrl` is added to: the URL, or the path on the
+ * page's origin, without one trailing `/`. Undefined when it is neither, or has a query or
+ * fragment.
+ */
+function apiBase(permitApiUrl: string): string | undefined {
+  const path = pagePath(permitApiUrl);
+  if (path !== undefined) {
+    return path;
+  }
+  const api = apiUrl(permitApiUrl);
+  if (api === undefined || api.search !== '' || api.hash !== '') {
+    return undefined;
+  }
+  return api.origin + api.pathname.replace(/\/$/u, '');
+}
+
+/**
+ * `loginUrl` with `tenant` as the last value of its query, before a fragment. The rest stays as
+ * the app wrote it: parsing and writing the query again would change one that the app signed.
+ */
+function withTenant(loginUrl: string, tenant: string): string {
+  const hash = loginUrl.indexOf('#');
+  const end = hash === -1 ? loginUrl.length : hash;
+  const address = loginUrl.slice(0, end);
+  const separator = address.includes('?') ? '&' : '?';
+  return `${address}${separator}tenant=${encodeURIComponent(tenant)}${loginUrl.slice(end)}`;
 }
 
 /** A deployment reached on localhost or by IP address serves Elements from its API origin. */
@@ -354,14 +384,16 @@ export class PermitElements {
       userJwt,
       envId,
       elementIframeUrl,
+      permitApiUrl: givenApiUrl = PERMIT_API_URL,
       trustedOrigins = [],
     } = options;
-    let { permitApiUrl = PERMIT_API_URL } = options;
-    const path = pagePath(permitApiUrl);
-    if (path === undefined && apiUrl(permitApiUrl) === undefined) {
-      throw new Error("login: permitApiUrl must be an http(s) URL or a path on this page's origin");
+    const permitApiUrl = apiBase(givenApiUrl);
+    if (permitApiUrl === undefined) {
+      throw new Error(
+        "login: permitApiUrl must be an http(s) URL or a path on this page's origin, " +
+          'without a query or fragment',
+      );
     }
-    permitApiUrl = path ?? permitApiUrl;
     const trusted = trustedOrigins.map((entry) => trustedOrigin(entry));
     if (this.isConnected) {
       console.info(
@@ -377,15 +409,13 @@ export class PermitElements {
       if (loginUrl !== undefined) {
         console.warn('When using frontendOnly login, loginUrl will be ignored');
       }
-      // The frontend login endpoint also accepts environment keys. Keep their case
-      // and reject anything that could change the path or query sent with the JWT.
-      if (typeof envId !== 'string' || !ENV_KEY.test(envId)) {
+      const environment = envIdHex(envId);
+      if (environment === undefined) {
         throw new Error(
-          'When using frontendOnly login, envId must be a Permit environment id or key',
+          "login: envId must be the environment's id, not its key. The id is the envId value " +
+            "in the iframe address that the dashboard's Generate Code dialog shows.",
         );
       }
-      const environment =
-        UUID.test(envId) || ENV_ID.test(envId.toLowerCase()) ? envIdHex(envId) : envId;
       iframeUrl = await this.loginWithAjax({
         ...options,
         loginUrl: `${permitApiUrl}/v2/auth/${environment}/elements_fe_login_as`,
@@ -404,14 +434,13 @@ export class PermitElements {
         sendTokenToIframe(iframeToken, elementIframeUrl);
         return true;
       }
-      if (loginMethod === LoginMethod.cookie) {
-        iframeUrl = loginUrl;
-        if (tenant) {
-          const separator = loginUrl.includes('?') ? '&' : '?';
-          iframeUrl = `${loginUrl}${separator}tenant=${encodeURIComponent(tenant)}`;
-        }
-      } else {
+      if (loginMethod === LoginMethod.bearer || loginMethod === LoginMethod.header) {
         iframeUrl = await this.loginWithAjax({ ...options, loginUrl });
+      } else {
+        // As in earlier versions, a method that LoginMethod doesn't have is a cookie login without a
+        // tenant.
+        const cookie = loginMethod === LoginMethod.cookie;
+        iframeUrl = cookie && tenant ? withTenant(loginUrl, tenant) : loginUrl;
       }
     }
 

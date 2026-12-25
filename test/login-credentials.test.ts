@@ -133,26 +133,31 @@ test.each([
   `${envId}?foo`,
   `${envId}#bar`,
   '../',
-])('invalid frontendOnly environment %s fails before transmitting a JWT', async (invalid) => {
+  'production',
+  'My_deployment-2',
+  undefined,
+])('the frontendOnly envId %s is refused before a JWT is sent', async (invalid) => {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'));
-  await expect(new PermitElements().login({ ...frontend, envId: invalid })).rejects.toThrow(
-    'When using frontendOnly login, envId must be a Permit environment id',
+  const options = { ...frontend, envId: invalid } as LoginInterface;
+  await expect(new PermitElements().login(options)).rejects.toThrow(
+    "login: envId must be the environment's id, not its key. The id is the envId value in the " +
+      "iframe address that the dashboard's Generate Code dialog shows.",
   );
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test.each([
-  ['01234567-89AB-CDEF-0123-456789ABCDEF', envId],
-  [envId.toUpperCase(), envId],
-  ['My_deployment-2', 'My_deployment-2'],
-])('frontendOnly accepts the environment ID or key %s', async (value, expected) => {
+  '01234567-89AB-CDEF-0123-456789ABCDEF',
+  '01234567-89ab-cdef-0123-456789abcdef',
+  envId.toUpperCase(),
+])('frontendOnly sends the environment id %s as 32 lower-case hex digits', async (value) => {
   const fetchMock = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValue(Response.json({}, { status: 401 }));
   const options = { ...frontend, envId: value };
   await expect(new PermitElements().login(options)).rejects.toThrow('Error while trying to login');
   const request = fetchMock.mock.calls[0]?.[0] as Request;
-  expect(request.url).toBe(`https://api.permit.io/v2/auth/${expected}/elements_fe_login_as`);
+  expect(request.url).toBe(`https://api.permit.io/v2/auth/${envId}/elements_fe_login_as`);
 });
 test.each([
   { options: { loginMethod: LoginMethod.cookie }, missing: 'loginUrl' },

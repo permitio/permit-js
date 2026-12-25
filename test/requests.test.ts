@@ -222,6 +222,24 @@ test('a cookie login opens its loginUrl in a frame and sends no request', async 
   expect(frames).toEqual([`${LOGIN_URL}?tenant=acme`]);
 });
 
+// The types refuse these methods, but JavaScript callers can pass them.
+test.each([null, 'Cookie'])(
+  'a login with the unknown method %s opens its loginUrl in a frame, without the tenant',
+  async (method) => {
+    answerWith(() => Response.json({}));
+
+    void new PermitElements().login({
+      loginMethod: method as LoginMethod,
+      loginUrl: LOGIN_URL,
+      tenant: 'acme',
+    });
+    await flush();
+
+    expect(requests).toEqual([]);
+    expect(frames).toEqual([LOGIN_URL]);
+  },
+);
+
 test('approve posts one request', async () => {
   answerWith(() => Response.json({ ok: true }));
 
