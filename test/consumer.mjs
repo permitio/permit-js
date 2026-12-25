@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-// Extract below node_modules to resolve the same frozen runtime dependencies as the SDK,
-// while the fixture resolves @permitio/permit-js from the packed archive, never from src.
+// Extract below node_modules, where the fixture finds the types it needs from the SDK's own
+// development tools. It resolves @permitio/permit-js from the packed archive, never from src.
 const fixture = mkdtempSync(resolve('node_modules/.consumer-'));
 try {
   const archive = process.env.PERMIT_JS_ARCHIVE

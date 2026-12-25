@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import ky from 'ky';
 
 import { isPermitEmbedOrigin, PERMIT_URL, PermitElements } from '#src/elements';
 import { sendTokenToIframe } from '#src/send-token';
@@ -38,11 +37,27 @@ function attach(element: any) {
   element.contentWindow = { postMessage: vi.fn() };
 }
 
+// The network. Each request gets an answer of its own, as a real fetch gives.
+function answerRequests(body: unknown) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(body));
+}
+
 // For a test where approve() must refuse before it sends anything.
 function refuseRequests() {
-  return vi.spyOn(ky, 'post').mockImplementation(() => {
-    throw new Error('unexpected request');
-  });
+  return vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'));
+}
+
+function sentRequests(fetchMock: ReturnType<typeof answerRequests>): Request[] {
+  return fetchMock.mock.calls.map(([request]) => request as Request);
+}
+
+const PAGE = 'https://app.example.com/';
+
+// In a page, a Request resolves its address against the page's.
+class PageRequest extends Request {
+  constructor(input: RequestInfo | URL, init?: RequestInit) {
+    super(typeof input === 'string' ? new URL(input, PAGE) : input, init);
+  }
 }
 
 beforeEach(() => {
@@ -64,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   delete (globalThis as any).window;
   delete (globalThis as any).document;
@@ -513,15 +529,7 @@ test('login still waits for logout after the previous login settles', async () =
 
 test('a login whose request stalls gives up, and the logout behind it runs', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(ky, 'post').mockImplementation(
-    (_url, options: any) =>
-      ({
-        json: () =>
-          new Promise((_resolve, reject) => {
-            options.signal.addEventListener('abort', () => reject(new Error('aborted')));
-          }),
-      }) as never,
-  );
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
   const elements = new PermitElements();
   const login = elements.login({
     loginUrl: 'https://app.example.com/login',
@@ -541,9 +549,7 @@ test('a login whose request stalls gives up, and the logout behind it runs', asy
 });
 
 test('a bearer login uses its own token during concurrent approval', async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ url: 'https://app.example.com/frame' }) as never);
+  const fetchMock = answerRequests({ url: 'https://app.example.com/frame' });
   const elements = new PermitElements();
 
   const login = elements.login({
@@ -560,18 +566,14 @@ test('a bearer login uses its own token during concurrent approval', async () =>
   await approve;
   await flush();
 
-  const loginCall = kyPost.mock.calls.find(
-    ([url]) => url === 'https://app.example.com/login',
-  ) as any;
-  expect(loginCall[1].headers).toEqual({ Authorization: 'Bearer login-token' });
+  const sent = sentRequests(fetchMock).find(({ url }) => url === 'https://app.example.com/login');
+  expect(sent?.headers.get('authorization')).toBe('Bearer login-token');
   vi.advanceTimersByTime(3000);
   await expect(login).rejects.toThrow(NO_ANSWER);
 });
 
 test('private-browser login resolves before sending the token and stays disconnected', async () => {
-  vi.spyOn(ky, 'post').mockReturnValue({
-    json: () => Promise.resolve({ url: 'token-1' }),
-  } as never);
+  answerRequests({ url: 'token-1' });
   const element = makeElement();
   attach(element);
   element.src = 'https://elements.example.com/';
@@ -596,7 +598,7 @@ test('private-browser login resolves before sending the token and stays disconne
 
 test('an immediate login failure leaves no timer', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(ky, 'post').mockImplementation(() => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
     throw new TypeError('invalid header value');
   });
   const elements = new PermitElements();
@@ -862,7 +864,7 @@ test('logout with an invalid API URL loads nothing', async () => {
 });
 
 test('approve refuses a permitApiUrl that is not a URL', async () => {
-  const kyPost = refuseRequests();
+  const fetchMock = refuseRequests();
   const elements = new PermitElements();
 
   await expect(
@@ -874,13 +876,11 @@ test('approve refuses a permitApiUrl that is not a URL', async () => {
       permitApiUrl: 'not a url',
     }),
   ).rejects.toThrow('permitApiUrl must be an http(s) URL');
-  expect(kyPost).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test("approve posts to the embed origin of the login's deployment", async () => {
-  const outgoing = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   elements.permitApiUrl = 'https://api.example.com';
 
@@ -892,15 +892,13 @@ test("approve posts to the embed origin of the login's deployment", async () => 
       envId: DASHED_ENV_ID,
     }),
   ).resolves.toEqual({ ok: true });
-  expect(outgoing.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${ENV_ID}.embed.api.example.com${APPROVE_PATH}/code-1/approve`,
   );
 });
 
 test('approve puts the invite code in its URL as one path segment', async () => {
-  const outgoing = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
 
   await elements.approve({
@@ -909,7 +907,7 @@ test('approve puts the invite code in its URL as one path segment', async () => 
     token: 't',
     envId: ENV_ID,
   });
-  expect(outgoing.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${ENV_ID}.embed.api.permit.io${APPROVE_PATH}/..%2F..%2Fx%3Fy%23z/approve`,
   );
 });
@@ -917,33 +915,29 @@ test('approve puts the invite code in its URL as one path segment', async () => 
 test.each(['', '.', '..', undefined as unknown as string, 1 as unknown as string])(
   'approve refuses the invite code %p',
   async (inviteCode) => {
-    const outgoing = refuseRequests();
+    const fetchMock = refuseRequests();
     const elements = new PermitElements();
 
     await expect(
       elements.approve({ inviteCode, email: 'a@example.com', token: 't', envId: ENV_ID }),
     ).rejects.toThrow('inviteCode must be an invite code');
-    expect(outgoing).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   },
 );
 
 test("approve without a login answer posts to the environment's embed origin", async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   elements.me = { actor: { env_id: ENV_ID } };
 
   await elements.approve({ inviteCode: 'code', email: 'a@example.com', token: 't', envId: ENV_ID });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${ENV_ID}.embed.api.permit.io${APPROVE_PATH}/code/approve`,
   );
 });
 
 test('approve after a login posts to the origin that answered it', async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements, 'https://proxy.example.com');
   post({
@@ -954,15 +948,13 @@ test('approve after a login posts to the origin that answered it', async () => {
   await login;
 
   await elements.approve({ inviteCode: 'code', email: 'a@example.com', token: 't', envId: ENV_ID });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${ENV_ID}.embed.api.permit.io${APPROVE_PATH}/code/approve`,
   );
 });
 
 test('approval stays on the staging deployment selected at login', async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements, 'https://api.stg.permit.io');
   post({
@@ -978,22 +970,19 @@ test('approval stays on the staging deployment selected at login', async () => {
     token: 't',
     envId: OTHER_ENV_ID,
   });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${OTHER_ENV_ID}.embed.api.stg.permit.io${OTHER_APPROVE_PATH}/code/approve`,
   );
 });
 
 test.each([
-  ['/', `/v2/auth/${ENV_ID}/elements_fe_login_as`],
-  ['/permit-api/', `/permit-api/v2/auth/${ENV_ID}/elements_fe_login_as`],
+  ['/', `${PAGE}v2/auth/${ENV_ID}/elements_fe_login_as`],
+  ['/permit-api/', `${PAGE}permit-api/v2/auth/${ENV_ID}/elements_fe_login_as`],
 ])(
   'a frontendOnly login drops one trailing / from the page path %p',
   async (permitApiUrl, requested) => {
-    const kyPost = vi
-      .spyOn(ky, 'post')
-      .mockImplementation(
-        () => Response.json({ redirect_url: 'https://app.example.com/frame' }) as never,
-      );
+    vi.stubGlobal('Request', PageRequest);
+    const fetchMock = answerRequests({ redirect_url: 'https://app.example.com/frame' });
     const elements = new PermitElements();
     void elements.login({
       loginMethod: LoginMethod.frontendOnly,
@@ -1003,16 +992,13 @@ test.each([
       permitApiUrl,
     });
     await flush();
-    expect(kyPost.mock.calls[0]?.[0]).toBe(requested);
+    expect(sentRequests(fetchMock)[0]?.url).toBe(requested);
   },
 );
 
 test("a frontendOnly login takes a permitApiUrl that is a path on the page's origin", async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(
-      () => Response.json({ redirect_url: 'https://app.example.com/frame' }) as never,
-    );
+  vi.stubGlobal('Request', PageRequest);
+  const fetchMock = answerRequests({ redirect_url: 'https://app.example.com/frame' });
   const elements = new PermitElements();
   const login = elements.login({
     loginMethod: LoginMethod.frontendOnly,
@@ -1022,7 +1008,9 @@ test("a frontendOnly login takes a permitApiUrl that is a path on the page's ori
     permitApiUrl: '/permit-api',
   });
   await flush();
-  expect(kyPost.mock.calls[0]?.[0]).toBe(`/permit-api/v2/auth/${ENV_ID}/elements_fe_login_as`);
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
+    `${PAGE}permit-api/v2/auth/${ENV_ID}/elements_fe_login_as`,
+  );
   const [iframe] = appended;
   expect(iframe.src).toBe('https://app.example.com/frame');
 
@@ -1038,7 +1026,7 @@ test("a frontendOnly login takes a permitApiUrl that is a path on the page's ori
     token: 't',
     envId: OTHER_ENV_ID,
   });
-  expect(kyPost.mock.calls[1]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[1]?.url).toBe(
     `https://${OTHER_ENV_ID}.embed.api.permit.io${OTHER_APPROVE_PATH}/code/approve`,
   );
 });
@@ -1049,9 +1037,7 @@ test.each([
   'https://embed.stg.permit.io',
   `https://${ENV_ID}.embed.stg.permit.io`,
 ])('after login at %s, another environment’s approval stays on staging', async (origin) => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements, 'https://proxy.example.com');
   post({
@@ -1067,15 +1053,13 @@ test.each([
     token: 't',
     envId: OTHER_ENV_ID,
   });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${OTHER_ENV_ID}.embed.api.stg.permit.io${OTHER_APPROVE_PATH}/code/approve`,
   );
 });
 
 test("another environment's approval uses the login deployment", async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements, 'https://api.example.com');
   post({
@@ -1091,15 +1075,13 @@ test("another environment's approval uses the login deployment", async () => {
     token: 't',
     envId: OTHER_ENV_ID,
   });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${OTHER_ENV_ID}.embed.api.example.com${OTHER_APPROVE_PATH}/code/approve`,
   );
 });
 
 test('after SaaS login, another environment’s approval uses SaaS', async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements, 'https://proxy.example.com');
   post({
@@ -1115,15 +1097,13 @@ test('after SaaS login, another environment’s approval uses SaaS', async () =>
     token: 't',
     envId: OTHER_ENV_ID,
   });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${OTHER_ENV_ID}.embed.api.permit.io${OTHER_APPROVE_PATH}/code/approve`,
   );
 });
 
 test("an explicit permitApiUrl overrides the session's deployment", async () => {
-  const kyPost = vi
-    .spyOn(ky, 'post')
-    .mockImplementation(() => Response.json({ ok: true }) as never);
+  const fetchMock = answerRequests({ ok: true });
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements);
   post({
@@ -1140,13 +1120,13 @@ test("an explicit permitApiUrl overrides the session's deployment", async () => 
     envId: ENV_ID,
     permitApiUrl: 'https://api.example.com',
   });
-  expect(kyPost.mock.calls[0]?.[0]).toBe(
+  expect(sentRequests(fetchMock)[0]?.url).toBe(
     `https://${ENV_ID}.embed.api.example.com${APPROVE_PATH}/code/approve`,
   );
 });
 
 test('a login without an environment id still requires valid approval envId', async () => {
-  const kyPost = refuseRequests();
+  const fetchMock = refuseRequests();
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements);
   post({
@@ -1164,7 +1144,7 @@ test('a login without an environment id still requires valid approval envId', as
       envId: 'example.com/x?',
     }),
   ).rejects.toThrow('envId must be a Permit environment id');
-  expect(kyPost).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 const NOT_ENV_IDS = [
@@ -1176,13 +1156,13 @@ const NOT_ENV_IDS = [
 ];
 
 test.each(NOT_ENV_IDS)('approve refuses the envId %p', async (envId) => {
-  const kyPost = refuseRequests();
+  const fetchMock = refuseRequests();
   const elements = new PermitElements();
 
   await expect(
     elements.approve({ inviteCode: 'code', email: 'a@example.com', token: 't', envId }),
   ).rejects.toThrow('envId must be a Permit environment id');
-  expect(kyPost).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test.each(NOT_ENV_IDS)('logout loads nothing for the environment id %p', async (envId) => {
@@ -1194,7 +1174,7 @@ test.each(NOT_ENV_IDS)('logout loads nothing for the environment id %p', async (
 });
 
 test('approve refuses a permitApiUrl that is not http or https', async () => {
-  const kyPost = refuseRequests();
+  const fetchMock = refuseRequests();
   const elements = new PermitElements();
 
   await expect(
@@ -1206,11 +1186,11 @@ test('approve refuses a permitApiUrl that is not http or https', async () => {
       permitApiUrl: 'ftp://api.example.com',
     }),
   ).rejects.toThrow('permitApiUrl must be an http(s) URL');
-  expect(kyPost).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test('approve refuses an envId that is not an environment id', async () => {
-  const kyPost = refuseRequests();
+  const fetchMock = refuseRequests();
   const elements = new PermitElements();
 
   await expect(
@@ -1221,7 +1201,7 @@ test('approve refuses an envId that is not an environment id', async () => {
       envId: 'example.com/x?',
     }),
   ).rejects.toThrow('envId must be a Permit environment id');
-  expect(kyPost).not.toHaveBeenCalled();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test("sendTokenToIframe stops only on the element iframe's confirmation", () => {

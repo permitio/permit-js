@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest';
 import { ApproveError, PermitElements } from '#src/elements';
 
-// approve() touches no window or document; the network is stubbed at fetch, so ky runs for real.
+// approve() touches no window or document; the network is stubbed at fetch.
 const ENV_ID = '0123456789abcdef0123456789abcdef';
 const TOKEN = 'secret-token';
 const PREFIX = 'Error while trying to approve invite';
@@ -69,6 +69,16 @@ function stubFetch(respond: (request: Request) => Response | Promise<Response>) 
   return vi
     .spyOn(globalThis, 'fetch')
     .mockImplementation(async (input) => respond(input as Request));
+}
+
+// An answer whose headers arrive and whose body never ends.
+function stalledResponse(status: number): Response {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"detail": '));
+    },
+  });
+  return new Response(body, { status, headers: JSON_TYPE });
 }
 
 function rejectFetch(error: unknown) {
@@ -139,7 +149,6 @@ describe('A. success', () => {
       email: 'invitee@example.com',
       roles: [{ role: 'viewer', tenant: 't1' }],
     };
-    // Read while the request is live: a later ky may cancel its body once the call settles.
     let sent: unknown;
     const fetchMock = stubFetch(async (request) => {
       sent = await request.clone().json();
@@ -381,23 +390,14 @@ describe('B. the backend answered with an error status', () => {
 
   test('B9 a body that never finishes is given up on and aborted after 2 seconds', async () => {
     vi.useFakeTimers(ONLY_TIMEOUTS_FAKE);
-    const fetchMock = stubFetch(() => {
-      const body = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('{"detail": '));
-        },
-      });
-      return new Response(body, { status: 403, headers: JSON_TYPE });
-    });
+    const fetchMock = stubFetch(() => stalledResponse(403));
     let settled = false;
     const result = caught(approve()).finally(() => {
       settled = true;
     });
 
     await flush();
-    // The body read timer replaces the request timer once headers arrive.
     expect(consoleError).not.toHaveBeenCalled();
-    expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(1999);
     await flush();
     expect(settled).toBe(false);
@@ -463,7 +463,6 @@ describe('C. no answer from the backend', () => {
     });
 
     await flush();
-    // ky starts its timer before calling fetch.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(9999);
     await flush();
@@ -474,6 +473,47 @@ describe('C. no answer from the backend', () => {
     expect(settled).toBe(true);
     expectApproveError((await result).error, { message: PREFIX });
     expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  test('C5 a success answer whose body never ends is given up on after 10 seconds', async () => {
+    vi.useFakeTimers(ONLY_TIMEOUTS_FAKE);
+    const fetchMock = stubFetch(() => stalledResponse(200));
+    let settled = false;
+    const result = caught(approve()).finally(() => {
+      settled = true;
+    });
+
+    await flush();
+    vi.advanceTimersByTime(9999);
+    await flush();
+    expect(settled).toBe(false);
+
+    vi.advanceTimersByTime(1);
+    await flush();
+    expect(settled).toBe(true);
+    expectApproveError((await result).error, { message: PREFIX });
+    expect(vi.getTimerCount()).toBe(0);
+    // Node ends a stalled body only through the signal given to fetch itself.
+    const [request, init] = fetchMock.mock.calls[0] ?? [];
+    expect((request as Request).signal.aborted).toBe(true);
+    expect(init?.signal?.aborted).toBe(true);
+  });
+
+  test('C6 the 10 seconds cover an error body too, and keep the status', async () => {
+    vi.useFakeTimers(ONLY_TIMEOUTS_FAKE);
+    stubFetch(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 9000);
+      });
+      return stalledResponse(403);
+    });
+    const result = caught(approve());
+
+    await flush();
+    vi.advanceTimersByTime(9000);
+    await flush();
+    vi.advanceTimersByTime(1000);
+    expectApproveError((await result).error, { message: `${PREFIX} (403)`, status: 403 });
   });
 
   test.each([
@@ -488,15 +528,18 @@ describe('C. no answer from the backend', () => {
         })(),
       },
     },
-  ])('C4 a request ky cannot build ($name) rejects with an ApproveError', async ({ overrides }) => {
-    const fetchMock = stubFetch(() => jsonResponse(200, {}));
+  ])(
+    'C4 a request that cannot be built ($name) rejects with an ApproveError',
+    async ({ overrides }) => {
+      const fetchMock = stubFetch(() => jsonResponse(200, {}));
 
-    const { error } = await caught(approve(overrides));
+      const { error } = await caught(approve(overrides));
 
-    expectApproveError(error, { message: PREFIX });
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(consoleError).not.toHaveBeenCalled();
-  });
+      expectApproveError(error, { message: PREFIX });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(consoleError).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('D. a success answer whose body is not JSON', () => {

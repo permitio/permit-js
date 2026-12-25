@@ -1,4 +1,4 @@
-import ky from 'ky';
+import { postJson, REQUEST_MS, RequestTimeoutError } from '#src/post-json';
 import { type ApproveInterface, type LoginInterface, LoginMethod } from '#src/types';
 import { sendTokenToIframe } from '#src/send-token';
 
@@ -12,10 +12,9 @@ const IFRAME_LIFETIME_MS = 3000;
 // How long logout() waits for its request before resolving. Its iframe stays until it has
 // loaded, so a slow request still completes.
 const LOGOUT_WAIT_MS = 10_000;
-// How long a login request may take, its response body included.
-const LOGIN_REQUEST_MS = 10_000;
-// ky stops timing a request once its headers arrive, so a failed approve's body read is bounded
-// here. A body still unread then is cancelled: the request is aborted, closing its connection.
+// How long the body of a failed approve may take: its status is known, so approve() does not
+// wait out the request's own limit. A body still unread then is cancelled: the request is
+// aborted, closing its connection.
 const ERROR_BODY_READ_MS = 2000;
 const ENV_ID = /^[0-9a-f]{32}$/u;
 const ENV_KEY = /^[A-Za-z0-9_-]+$/u;
@@ -195,8 +194,8 @@ function approveErrorMessage(status?: number, detail?: unknown): string {
  * and a 422's message can repeat a submitted value.
  *
  * `status` undefined means approve() got no usable answer: a network failure, a timeout, an
- * abort, a success answer whose body is not JSON, or a request ky could not build (a token with
- * a character a header cannot carry, attributes JSON cannot encode). Only that last one is
+ * abort, a success answer whose body is not JSON, or a request that could not be built (a token
+ * with a character a header cannot carry, attributes JSON cannot encode). Only that last one is
  * certain not to have reached the backend: any other failure, a 5xx from a gateway included,
  * may come after the invite was approved.
  */
@@ -269,7 +268,8 @@ export class PermitElements {
       if (headers === undefined) {
         throw new Error('When using header login, headers must be defined');
       }
-      requestHeaders = headers;
+      // JavaScript callers can pass null, for no headers of their own.
+      requestHeaders = headers ?? {};
     } else if (loginMethod === LoginMethod.supportsPrivateBrowser) {
       requestHeaders = headers ?? (token ? { Authorization: `Bearer ${token}` } : {});
     }
@@ -285,37 +285,27 @@ export class PermitElements {
       ? { tenant_id: tenant, user_jwt: userJwt, user_key_claim: userKeyClaim }
       : { tenant };
 
-    // Bound the body read as well as the time to receive headers.
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), LOGIN_REQUEST_MS);
     try {
-      const data = await ky
-        .post(loginUrl, {
-          credentials: 'include',
-          headers: requestHeaders,
-          json,
-          signal: abort.signal,
-        })
-        .json<{ redirect_url?: unknown; url?: unknown }>();
-      const value = frontendOnly ? data.redirect_url : data.url;
-      if (typeof value !== 'string' || !value) {
-        throw new Error('Missing login response URL');
-      }
-      return value;
-    } catch {
+      return await postJson(loginUrl, requestHeaders, json, async (response) => {
+        if (!response.ok) {
+          throw new Error('The login was refused');
+        }
+        const data = await response.json();
+        const value = frontendOnly ? data.redirect_url : data.url;
+        if (typeof value !== 'string' || !value) {
+          throw new TypeError('Missing login response URL');
+        }
+        return value;
+      });
+    } catch (error) {
       this.isConnected = false;
-      // Transport errors carry the full headers and body. Never log or forward them.
-      if (abort.signal.aborted) {
-        throw new Error(
-          `The Permit Elements login request took longer than ${LOGIN_REQUEST_MS / 1000} seconds`,
-        );
-      }
-      throw new Error(
-        "Error while trying to login, make sure that you've created a login as route " +
-          'in your application and passed the right credentials',
-      );
-    } finally {
-      clearTimeout(timer);
+      const message =
+        error instanceof RequestTimeoutError
+          ? `The Permit Elements login request took longer than ${REQUEST_MS / 1000} seconds`
+          : "Error while trying to login, make sure that you've created a login as route " +
+            'in your application and passed the right credentials';
+      // oxlint-disable-next-line preserve-caught-error -- It can quote the answer, a credential.
+      throw new Error(message);
     }
   }
 
@@ -528,26 +518,21 @@ export class PermitElements {
       user_key_claim,
       attributes,
     };
-    // Read failures ourselves so we retain the status even when the error body stalls or
-    // contains invalid JSON. A transport error can include credentials and must stay private.
-    const abort = new AbortController();
-    let response: Response;
+    // Kept outside the request, so an error answer whose body stalls still reports its status.
+    let status: number | undefined;
     try {
-      response = await ky.post(approveUrl, {
-        credentials: 'include',
-        headers: { Authorization: `Bearer ${token}` },
-        json: params,
-        signal: abort.signal,
-        throwHttpErrors: false,
+      const headers = { Authorization: `Bearer ${token}` };
+      return await postJson(approveUrl, headers, params, async (response, abort) => {
+        if (response.ok) {
+          const text = await response.text();
+          return text === '' ? '' : JSON.parse(text);
+        }
+        ({ status } = response);
+        throw new ApproveError(status, await errorReason(response, abort));
       });
-      if (response.ok) {
-        const text = await response.text();
-        return text === '' ? '' : JSON.parse(text);
-      }
-    } catch {
-      throw new ApproveError();
+    } catch (error) {
+      throw error instanceof ApproveError ? error : new ApproveError(status);
     }
-    throw new ApproveError(response.status, await errorReason(response, abort));
   };
 
   logout = (logoutCustomUrl?: string): Promise<boolean> =>

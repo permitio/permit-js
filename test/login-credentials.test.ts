@@ -103,6 +103,27 @@ test.each([frontend, bearer, header, { ...browser, token }])(
   },
 );
 
+// An answer whose headers arrive and whose body never ends.
+const stalled = (status: number) => new Response(new ReadableStream(), { status });
+
+test('a refused login rejects at once, even if the body of the answer never ends', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(stalled(500));
+  await expect(new PermitElements().login(bearer)).rejects.toThrow('Error while trying to login');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('an accepted login whose answer never ends rejects after 10 seconds', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(stalled(200));
+  const login = expect(new PermitElements().login(bearer)).rejects.toThrow(
+    'login request took longer than 10 seconds',
+  );
+  await vi.advanceTimersByTimeAsync(10_000);
+  await login;
+  const [request, init] = fetchMock.mock.calls[0] ?? [];
+  expect((request as Request).signal.aborted).toBe(true);
+  expect(init?.signal?.aborted).toBe(true);
+});
+
 test.each([
   '',
   'other/path',
