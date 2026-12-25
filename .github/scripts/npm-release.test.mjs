@@ -169,7 +169,7 @@ printf '[{"filename":"permitio-permit-js-${version}.tgz"}]'
     writeFileSync(join(cwd, 'npm'), npm, { mode: 0o755 });
     for (const file of ['calls', 'output']) writeFileSync(join(cwd, file), '');
     const answer = JSON.stringify(data(readFileSync(join(cwd, 'permit-js.tgz'))));
-    const mock = `globalThis.fetch = async () => new Response(${JSON.stringify(answer)});`;
+    const mock = 'globalThis.fetch = async () => new Response(process.env.ANSWER);';
     const run = spawnSync(
       process.execPath,
       [
@@ -183,6 +183,7 @@ printf '[{"filename":"permitio-permit-js-${version}.tgz"}]'
         env: {
           PATH: `${cwd}:${process.env.PATH}`,
           RUN: cwd,
+          ANSWER: answer,
           RELEASE_TAG: tag,
           GITHUB_OUTPUT: join(cwd, 'output'),
         },
