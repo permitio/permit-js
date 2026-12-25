@@ -24,7 +24,12 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm test:consumer
+pnpm exec playwright install --only-shell chromium firefox webkit
+pnpm test:e2e
 ```
+
+`pnpm test:e2e` uses the built package in three browsers. [e2e/README.md](e2e/README.md) explains
+the tests.
 
 Use `pnpm format` to apply formatting. Write a regression test for a bug and check that it fails
 without the fix. Keep tests local with fake users and mocked network calls. Preserve both the

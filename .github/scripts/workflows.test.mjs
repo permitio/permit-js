@@ -70,6 +70,13 @@ test('the checks that run on a release also run on every PR', () => {
   }
 });
 
+test('the required check runs the browser tests on the built package', () => {
+  const commands = ci.jobs.browsers.steps.map((step) => step.run).filter(Boolean);
+  const build = commands.indexOf('pnpm run build');
+  assert.ok(build >= 0 && commands.indexOf('pnpm run test:e2e') > build);
+  assert.ok(gate.needs.includes('browsers'));
+});
+
 test('no check before a merge or a publish can be left out or fail unseen', () => {
   const checks = [...gate.needs.map((name) => ci.jobs[name]), release.jobs.candidate];
   for (const job of [...checks, gate, release.jobs.publish_js_sdk]) {
