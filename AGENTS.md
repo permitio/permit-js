@@ -1,8 +1,8 @@
 # Working on permit-js
 
-This package runs in a browser. The default export is the Permit instance in `src/permit.ts`, and
-each call has a file of its own. Check the public types in `src/types.ts` alongside changes to
-Elements behavior.
+This package is the Elements SDK. It runs in a browser. The default export is the Permit instance in
+`src/permit.ts`, and each call has a file of its own. Check the public types in `src/types.ts`
+alongside changes to Elements behavior.
 
 - Use the Node.js and pnpm versions in `.nvmrc` and `package.json`.
 - Run `pnpm audit --audit-level=moderate`, then `pnpm install --frozen-lockfile --ignore-scripts`.

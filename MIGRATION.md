@@ -1,6 +1,7 @@
 # Migrating to @permitio/permit-js 1.0
 
-This guide covers the upgrade from 0.5, 0.6, 0.7 or 0.8. It describes the changes we know. The
+This guide covers the upgrade of the Elements SDK, `@permitio/permit-js`, from 0.5, 0.6, 0.7 or
+0.8. It describes the changes we know. The
 [guide on `main`](https://github.com/permitio/permit-js/blob/main/MIGRATION.md) can have later
 additions.
 

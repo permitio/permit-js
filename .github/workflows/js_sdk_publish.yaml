@@ -1,4 +1,4 @@
-name: Publish the JavaScript SDK
+name: Publish the Elements SDK
 
 on:
   release:

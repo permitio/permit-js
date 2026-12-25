@@ -1,7 +1,7 @@
 # Changelog
 
-This log covers the [GitHub releases](https://github.com/permitio/permit-js/releases) of
-`@permitio/permit-js`, and two of the versions that are only on npm: 0.5.4 and 0.5.1.
+This log covers the [GitHub releases](https://github.com/permitio/permit-js/releases) of the
+Elements SDK, `@permitio/permit-js`, and two of the versions that are only on npm: 0.5.4 and 0.5.1.
 
 ## [1.0.0](https://github.com/permitio/permit-js/releases/tag/1.0.0) · 2026-12-25
 

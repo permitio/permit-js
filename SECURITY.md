@@ -3,8 +3,8 @@
 ## Report privately
 
 Use [Report a vulnerability](https://github.com/permitio/permit-js/security/advisories/new)
-to contact the maintainers privately about `@permitio/permit-js`. If that option is
-unavailable, email [support@permit.io](mailto:support@permit.io) to arrange a private report.
+to contact the maintainers privately about the Elements SDK, `@permitio/permit-js`. If that option
+is unavailable, email [support@permit.io](mailto:support@permit.io) to arrange a private report.
 Keep details out of public issues, pull requests and discussions.
 
 Include the SDK version, browser and version, login method, deployment type, and steps to

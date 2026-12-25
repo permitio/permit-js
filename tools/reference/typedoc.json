@@ -1,6 +1,6 @@
 {
   "$schema": "https://typedoc.org/schema.json",
-  "name": "@permitio/permit-js",
+  "name": "Elements SDK (@permitio/permit-js)",
   "entryPoints": ["../../src/index.ts"],
   "tsconfig": "../../tsconfig.json",
   "readme": "../../README.md",

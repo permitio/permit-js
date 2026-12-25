@@ -1,7 +1,7 @@
 ---
 name: permit-js-1-migration
 description: >-
-  Upgrade an application from @permitio/permit-js 0.x to 1.0: Permit Elements login and logout,
+  Upgrade an application from the Elements SDK (@permitio/permit-js) 0.x to 1.0: login and logout,
   private browser logins, error handling, removed options and types, and test stand-ins.
 ---
 

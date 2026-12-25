@@ -1,7 +1,8 @@
 # Permit Elements for JavaScript
 
-`@permitio/permit-js` logs your users in to [Permit Elements][overview], shows an Element in your
-page, and ends the session when they sign out. It runs in the browser and has no dependencies.
+The **Elements SDK**, `@permitio/permit-js`, logs your users in to [Permit Elements][overview],
+shows an Element in your page, and ends the session when they sign out. It runs in the browser and
+has no dependencies.
 
 [API reference][reference] · [Changelog][changes] · [Upgrade from 0.x](MIGRATION.md)
 
