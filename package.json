@@ -1,7 +1,7 @@
 {
   "name": "@permitio/permit-js",
   "version": "1.0.0",
-  "description": "Browser SDK for Permit Elements",
+  "description": "Elements SDK: log users in to Permit Elements and embed them",
   "keywords": [
     "authorization",
     "elements",
