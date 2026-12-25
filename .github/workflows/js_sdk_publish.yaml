@@ -3,12 +3,15 @@ name: Publish the JavaScript SDK
 on:
   release:
     types: [published]
+  # Builds and tests the package like a release, and stops before publishing.
+  workflow_dispatch: {}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  # A new run replaces the one that waits in its group, so a manual run must not join a release.
+  group: ${{ github.workflow }}-${{ github.event_name }}
   cancel-in-progress: false
 
 defaults:
@@ -18,8 +21,6 @@ defaults:
 jobs:
   candidate:
     if: github.repository == 'permitio/permit-js'
-    # Keep the existing npm workflow identity. Environment approval gates this build instead.
-    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -37,10 +38,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo '::error::This commit is not on main.' >&2
+            exit 1
+          fi
           runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
-          gh api "$runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
-            jq -e '.workflow_runs[0].conclusion == "success"'
+          if ! gh api "$runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e '.workflow_runs[0].conclusion == "success"'; then
+            echo '::error::CI has not passed on main for this commit.' >&2
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
@@ -55,7 +62,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec prek run --all-files --show-diff-on-failure
       - run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.ts
-      - name: Validate the tag and test the exact package
+      - name: Validate the version and test the exact package
         id: pack
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -73,6 +80,8 @@ jobs:
   publish_js_sdk:
     name: Publish to npm
     needs: candidate
+    if: github.event_name == 'release'
+    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -80,12 +89,15 @@ jobs:
       id-token: write
       attestations: write
       artifact-metadata: write
+    outputs:
+      npm-tag: ${{ steps.publish.outputs.npm-tag }}
     env:
       NODE_AUTH_TOKEN: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # This includes the files at the root. The scripts import each other through package.json.
           sparse-checkout: .github/scripts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -98,8 +110,10 @@ jobs:
         env:
           ARCHIVE: ${{ needs.candidate.outputs.archive }}
           SBOM: ${{ needs.candidate.outputs.sbom }}
+        # Compared as text, because `sha256sum --check` skips a line whose digest is missing.
         run: |
-          printf '%s  permit-js.tgz\n%s  sbom.json\n' "$ARCHIVE" "$SBOM" | sha256sum --check
+          sha256sum permit-js.tgz sbom.json |
+            diff <(printf '%s  permit-js.tgz\n%s  sbom.json\n' "$ARCHIVE" "$SBOM") -
       - name: Attest archive provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -110,6 +124,7 @@ jobs:
           subject-path: permit-js.tgz
           sbom-path: sbom.json
       - name: Publish missing versions with npm OIDC and verify the consumer download
+        id: publish
         timeout-minutes: 30
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -124,7 +139,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: [candidate, publish_js_sdk]
-    if: ${{ always() }}
+    if: ${{ always() && github.event_name == 'release' }}
     permissions: {}
     steps:
       - name: Post the release to Slack
@@ -139,7 +154,8 @@ jobs:
             {
               "name": "@permitio/permit-js",
               "registry": "npm",
-              "tag-pattern": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)",
+              "tag-pattern": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-rc\\.(0|[1-9][0-9]*))?",
+              "npm-tag": "{needs.publish_js_sdk.outputs.npm-tag}",
               "publish-job": "publish_js_sdk",
               "jobs": [
                 { "job": "candidate", "title": "Release candidate" },

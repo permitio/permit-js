@@ -68,15 +68,15 @@ function audit(cwd) {
 
 function checkDependencies() {
   const locked = audit(process.cwd());
-  const { dependencies, packageManager } = JSON.parse(readFileSync('package.json', 'utf8'));
+  const { dependencies = {}, packageManager } = JSON.parse(readFileSync('package.json', 'utf8'));
   // Exact direct pins make the runtime floor and ceiling equal. A consumer still resolves
   // transitive dependencies afresh, without our development tools or workspace overrides.
-  if (
-    !Object.keys(dependencies).length ||
-    Object.values(dependencies).some((spec) => !/^\d+\.\d+\.\d+$/u.test(spec))
-  ) {
-    throw new Error('The runtime audit requires exact, nonempty direct dependencies.');
+  const pins = Object.values(dependencies);
+  if (pins.some((spec) => !/^\d+\.\d+\.\d+$/u.test(spec))) {
+    throw new Error('The runtime audit requires exact direct dependencies.');
   }
+  // Without runtime dependencies a consumer resolves nothing besides the package itself.
+  if (pins.length === 0) return combine([locked]);
   const cwd = mkdtempSync(join(tmpdir(), 'permit-js-consumer-'));
   try {
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ dependencies, packageManager }));
@@ -99,7 +99,7 @@ if (import.meta.main) {
   try {
     const report = checkDependencies();
     const { totalDependencies, vulnerabilities } = report.metadata;
-    console.log(`Audited ${totalDependencies} locked and fresh dependencies.`, vulnerabilities);
+    console.log(`Audited ${totalDependencies} dependencies.`, vulnerabilities);
     if (process.argv[2] === '--report') {
       writeFileSync(process.argv[3], JSON.stringify(report));
     } else if (Object.keys(report.advisories).length > 0) {

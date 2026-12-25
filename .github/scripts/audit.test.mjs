@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { combine } from '#scripts/audit.mjs';
@@ -52,4 +56,51 @@ test('an incomplete scan, empty inventory or inconsistent finding cannot pass', 
   conflicting.report.advisories[1].module_name = 'another';
   assert.throws(() => combine([vulnerable(), conflicting]), /Conflicting/u);
   assert.throws(() => combine([{ ...scan(), status: 2 }]), /exit status/u);
+});
+
+/** Runs the audit command on a package, with a pnpm that reports the given scan every time. */
+function audit(manifest, { status, report } = scan()) {
+  const cwd = mkdtempSync(join(tmpdir(), 'audit-'));
+  try {
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify(manifest));
+    const pnpm = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$CALLS"
+[[ $1 == audit ]] || exit 0
+printf '%s' "$REPORT"
+exit ${status}
+`;
+    writeFileSync(join(cwd, 'pnpm'), pnpm, { mode: 0o755 });
+    const run = spawnSync(process.execPath, [resolve('.github/scripts/audit.mjs')], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: `${cwd}:${process.env.PATH}`,
+        CALLS: join(cwd, 'calls'),
+        REPORT: JSON.stringify(report),
+      },
+    });
+    const calls = readFileSync(join(cwd, 'calls'), 'utf8').trim().split('\n');
+    return { status: run.status, stderr: run.stderr, calls };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test('a package without runtime dependencies needs only the audit of its lockfile', () => {
+  for (const manifest of [{}, { dependencies: {} }]) {
+    const { status, stderr, calls } = audit(manifest);
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(calls, ['audit --json']);
+    assert.equal(audit(manifest, vulnerable()).status, 1);
+  }
+});
+
+test('runtime dependencies are exact and also audited as a new install resolves them', () => {
+  const { status, stderr, calls } = audit({ dependencies: { example: '1.0.0' } });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual([calls.length, calls[0], calls[2]], [3, 'audit --json', 'audit --json']);
+  assert.match(calls[1], /^install --lockfile-only/u);
+  const range = audit({ dependencies: { example: '^1.0.0' } });
+  assert.equal(range.status, 2);
+  assert.match(range.stderr, /exact/u);
 });

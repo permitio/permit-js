@@ -61,10 +61,28 @@ steps users need. Give credit to contributors whose changes you incorporated.
 
 ## Releases
 
-Only maintainers publish releases. A merge into `main` does not publish a package. Publishing a
-GitHub release with a stable `x.y.z` tag starts the
-[npm workflow](.github/workflows/js_sdk_publish.yaml).
-It tests the candidate and publishes the archive using npm Trusted Publishing. The workflow
-compares the npm download with the tested archive. If verification fails after upload, check
-the published version before retrying. A rerun verifies an identical existing archive and
-rejects a conflicting one.
+Only maintainers publish releases. A merge into `main` does not publish a package. The
+[npm workflow](.github/workflows/js_sdk_publish.yaml) does, in these steps:
+
+1. Commit the version in `package.json` with a pull request: `x.y.z` for a stable release, or
+   `x.y.z-rc.N` for a release candidate.
+2. When CI has passed on `main`, run the workflow there by hand. It builds and tests the package,
+   and stops before publishing. It posts nothing to Slack.
+3. Publish a GitHub release for that commit. Its tag is the committed version, without a `v`. Mark
+   a release candidate as a pre-release.
+4. The workflow builds and tests the package again. Then a reviewer of the `release` environment
+   approves the publish job, within the 7 days that the archive is kept.
+5. The workflow publishes the archive using npm Trusted Publishing, and compares the npm download
+   with it.
+
+A stable release gets the npm tag `latest`, and a release candidate gets `rc`. The workflow refuses
+a version that would move a tag back to an older one. The rules are in
+[npm-dist-tag.mjs](.github/scripts/npm-dist-tag.mjs).
+
+If the publish job fails, use **Re-run failed jobs** on the same run, for up to 30 days. When npm
+already has the version, the rerun uploads nothing: it verifies an identical archive and rejects a
+conflicting one. When the 7 days are over, the archive is gone, so use **Re-run all jobs**, which
+builds it again.
+
+Releases run one at a time. Publish one only when the run of the one before has ended: when a third
+arrives, GitHub cancels the one that waits, without a Slack message.
