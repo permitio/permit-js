@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { isPermitEmbedOrigin, PERMIT_URL, PermitElements } from '#src/elements';
-import { sendTokenToIframe } from '#src/send-token';
 import { LoginMethod } from '#src/types';
 
 const ENV_ID = '0123456789abcdef0123456789abcdef';
@@ -10,8 +9,7 @@ const APPROVE_PATH = `/v2/auth/${ENV_ID}/user_invites`;
 const OTHER_APPROVE_PATH = `/v2/auth/${OTHER_ENV_ID}/user_invites`;
 const DASHED_ENV_ID = '01234567-89ab-cdef-0123-456789abcdef';
 
-// A minimal window/document: enough for login(), logout() and sendTokenToIframe()
-// under the node environment.
+// A minimal window/document: enough for login() and logout() under the node environment.
 let listeners: Set<(msg: any) => void>;
 let appended: any[];
 
@@ -1369,41 +1367,6 @@ test('approve refuses an envId that is not an environment id', async () => {
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-test("sendTokenToIframe stops only on the element iframe's confirmation", () => {
-  const iframe = makeElement();
-  attach(iframe);
-  iframe.src = 'https://elements.example.com/';
-  const elementIframeUrl = 'https://elements.example.com/';
-
-  sendTokenToIframe('token', elementIframeUrl);
-  vi.advanceTimersByTime(400);
-  expect(iframe.contentWindow.postMessage).toHaveBeenCalledTimes(1);
-
-  post({ origin: 'https://example.com', source: {}, data: { type: 'permitTokenReceived' } });
-  vi.advanceTimersByTime(400);
-  expect(iframe.contentWindow.postMessage).toHaveBeenCalledTimes(2);
-
-  post({
-    origin: 'https://elements.example.com',
-    source: iframe.contentWindow,
-    data: { type: 'permitTokenReceived' },
-  });
-  vi.advanceTimersByTime(4000);
-  expect(iframe.contentWindow.postMessage).toHaveBeenCalledTimes(2);
-});
-
-test('sendTokenToIframe stops listening once it gives up', () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  const iframe = makeElement();
-  attach(iframe);
-  iframe.src = 'https://elements.example.com/';
-
-  sendTokenToIframe('token', 'https://elements.example.com/');
-  vi.advanceTimersByTime(400 * 21);
-
-  expect(listeners.size).toBe(0);
-});
-
 // oxlint-disable-next-line no-script-url -- The SDK has to refuse it.
 const NOT_HTTP = ['javascript:void 0', ' java\nscript:void 0', 'data:text/html,', 'https://'];
 
@@ -1539,36 +1502,4 @@ test('cookie login with an empty tenant keeps the existing URL', async () => {
     data: { success: true },
   });
   await expect(login).resolves.toBe(true);
-});
-
-test('a missing private-browser iframe stops retrying without logging its URL or token', () => {
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-  sendTokenToIframe('example-token', 'https://elements.example.com/?private=1');
-  vi.advanceTimersByTime(30_000);
-  expect(error).toHaveBeenCalledWith('Permit Elements iframe not found');
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-test('private-browser login rejects opaque iframe origins', () => {
-  expect(() => sendTokenToIframe('example-token', 'data:text/plain,test')).toThrow('http(s) URL');
-  expect(vi.getTimerCount()).toBe(0);
-});
-
-test('a matching window at the wrong origin cannot confirm token receipt', () => {
-  const frame = makeElement();
-  frame.src = 'https://elements.example.com/path';
-  attach(frame);
-  sendTokenToIframe('example-token', frame.src);
-  vi.advanceTimersByTime(400);
-  post({
-    origin: 'https://other.example.com',
-    source: frame.contentWindow,
-    data: { type: 'permitTokenReceived' },
-  });
-  vi.advanceTimersByTime(400);
-  expect(frame.contentWindow.postMessage).toHaveBeenCalledTimes(2);
-  expect(frame.contentWindow.postMessage).toHaveBeenCalledWith(
-    { type: 'permitToken', permitToken: 'example-token' },
-    'https://elements.example.com',
-  );
 });

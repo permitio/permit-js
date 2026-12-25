@@ -1,6 +1,6 @@
 import { postJson, REQUEST_MS, RequestTimeoutError } from '#src/post-json';
 import { type ApproveInterface, type LoginInterface, LoginMethod } from '#src/types';
-import { sendTokenToIframe } from '#src/send-token';
+import { ElementTokens } from '#src/send-token';
 import { warnOnce } from '#src/warn-once';
 
 // The embed origins Permit SaaS serves Elements from.
@@ -322,6 +322,9 @@ export class PermitElements {
   private sessionOrigin: string | undefined;
   // The login or logout still running, if any: each call waits for the one before it.
   private pending: Promise<void> | undefined;
+  private readonly elementTokens = new ElementTokens();
+  // How many calls of logout() wait for a login or logout called before them.
+  private waitingLogouts = 0;
   private async loginWithAjax({
     loginUrl,
     loginMethod,
@@ -488,9 +491,14 @@ export class PermitElements {
             'When using supportsPrivateBrowser login, elementIframeUrl must be defined',
           );
         }
-        pageUrl(elementIframeUrl, 'login: elementIframeUrl');
+        const element = pageUrl(elementIframeUrl, 'login: elementIframeUrl');
+        // From here on the element gets the token of this login only.
+        this.elementTokens.stop(element);
         const iframeToken = await this.loginWithAjax({ ...options, loginUrl });
-        sendTokenToIframe(iframeToken, elementIframeUrl);
+        // A logout() that waits was called after this login, so it ends this one too.
+        if (this.waitingLogouts === 0) {
+          this.elementTokens.send(iframeToken, element);
+        }
         return true;
       }
       if (loginMethod === LoginMethod.bearer || loginMethod === LoginMethod.header) {
@@ -649,8 +657,14 @@ export class PermitElements {
     }
   };
 
-  logout = (logoutCustomUrl?: string): Promise<boolean> =>
-    this.serialize(() => this.endSession(logoutCustomUrl));
+  logout = (logoutCustomUrl?: string): Promise<boolean> => {
+    this.elementTokens.stopAll();
+    this.waitingLogouts += 1;
+    return this.serialize(() => {
+      this.waitingLogouts -= 1;
+      return this.endSession(logoutCustomUrl);
+    });
+  };
 
   /** The environment of the current login session, if it has one. */
   private sessionEnvId(): string | undefined {

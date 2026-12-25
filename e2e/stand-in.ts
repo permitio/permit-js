@@ -75,7 +75,8 @@ export function refusalPage(reason: string): string {
   return `${EMBED}/static/embed_error.html?error=${encodeURIComponent(reason)}`;
 }
 
-// Shows whose session it has. With elementsToken=true it takes the session from the page.
+// Shows whose session it has. With elementsToken=true it takes the session from the page, and
+// counts the different tokens it got.
 const ELEMENT = `<p>loading</p><script>
   const state = document.querySelector('p');
   const show = async (headers) => {
@@ -84,14 +85,20 @@ const ELEMENT = `<p>loading</p><script>
     state.textContent = answer.ok ? actor.key + ' in ' + actor.tenant_id : 'no session';
   };
   if (new URLSearchParams(location.search).get('elementsToken') === 'true') {
+    const tokens = new Set();
     addEventListener('message', ({ data, origin, source }) => {
       if (source !== parent || data?.type !== 'permitToken') return;
+      document.body.dataset.tokens = tokens.add(data.permitToken).size;
       source.postMessage({ type: 'permitTokenReceived' }, origin);
       show({ authorization: 'Bearer ' + data.permitToken });
     });
     state.textContent = 'waiting for a token';
   } else show({});
 </script>`;
+
+export function elementPage(): Reply {
+  return html(ELEMENT);
+}
 
 const ERROR_PAGE = `<script>
   parent.postMessage({ success: false, error: location.search.split('error=')[1] }, '*');
@@ -151,7 +158,7 @@ export class StandIn {
       [`GET ${APP}/favicon.ico`, () => ({ status: 204 })],
       [`GET ${APP}/sdk/import.js`, () => this.script('import')],
       [`GET ${APP}/sdk/require.js`, () => this.script('require')],
-      [`GET ${EMBED}/element`, () => html(ELEMENT)],
+      [`GET ${EMBED}/element`, elementPage],
       [`GET ${EMBED}/static/embed_error.html`, () => html(ERROR_PAGE)],
       [`GET ${ME}`, (request) => this.me(request)],
     ]);
@@ -324,12 +331,17 @@ export class StandIn {
     return json({ url: this.loginAddress(user, JSON.parse(body).tenant) });
   }
 
+  /** The answer of the login route that gives an element its token. */
+  elementTokenAnswer(user: string, tenant: string): Reply {
+    const token = this.secret('element token', 'permit_elements_permit_session_');
+    this.sessions.set(token, { user, tenant });
+    return json({ url: token });
+  }
+
   private elementToken({ headers, body }: Received): Reply {
     const user = this.users.get(bearer(headers));
     if (user === undefined) return json({}, 401);
-    const token = this.secret('element token', 'permit_elements_permit_session_');
-    this.sessions.set(token, { user, tenant: JSON.parse(body).tenant });
-    return json({ url: token });
+    return this.elementTokenAnswer(user, JSON.parse(body).tenant);
   }
 
   private frontendLogin({ body }: Received): Reply {
