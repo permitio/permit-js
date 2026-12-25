@@ -42,15 +42,8 @@ upgrade. Both are in the npm package.
   `user_key_claim` and `attributes`.
   [W3](MIGRATION.md#w3--a-frontendonly-login-and-approve-follow-no-redirect),
   [W1](MIGRATION.md#w1--requests-no-longer-carry-user_key_claim-and-attributes)
-- Import from `@permitio/permit-js` only. The package has an `exports` map now, so imports of
-  `@permitio/permit-js/dist/*` no longer resolve.
-  [C4](MIGRATION.md#c4--only-the-package-itself-can-be-imported)
-- `loginUrl`, and the address that a login route answers with, must be an http or https address, or
-  a path on the page's origin. `permitApiUrl` can't have a query or a fragment.
-- Upgrade every bundle on a page together. Bundles share a login only when they have the same
-  version of the SDK. Before, every bundle used the copy that loaded first.
 - The code is ES2022, built for Chrome and Edge 107, Firefox 104, Safari 16 and later. It was
-  ES2015. The type declarations need TypeScript 4.5 or newer.
+  ES2020.
 - TypeScript: `LoginOptions` is a union with one type for each login method, `LoginMethod` is an
   object and no enum, and `approve()` resolves an `ApprovedUser`.
   [T4](MIGRATION.md#t4--each-login-method-has-its-own-options),
@@ -80,29 +73,97 @@ upgrade. Both are in the npm package.
   [A2](MIGRATION.md#a2--logout-is-true-only-when-permit-confirmed-it)
 - `isConnected` is in the types, and is also `true` after a `supportsPrivateBrowser` login.
   [A4](MIGRATION.md#a4--isconnected-covers-every-login-method-and-is-read-only)
-- An ES module build next to the CommonJS one, each with its own type declarations. The default
-  import is the SDK itself in native ES modules too.
 - An [API reference](https://permitio.github.io/permit-js/).
 
 ### Changed
 
-- The package has no dependencies. Axios and Ky are gone.
-- `login()` gives the login page up to 10 seconds, instead of 3 seconds. When the page has loaded
-  and does not answer, `login()` rejects 3 seconds later. It rejects at once when your page removes
-  its hidden iframe. [E1](MIGRATION.md#e1--login-rejects-with-an-elementserror)
-- Each request uses only the credentials of its own call. The SDK writes nothing about a failed
-  request to the console.
-- `logout()` and the next `login()` end the delivery of a token to every Element on the page.
+- `login()` rejects at once when the page removes its hidden iframe. It waited for its time limit.
+  [E1](MIGRATION.md#e1--login-rejects-with-an-elementserror)
+
+## [0.8.0](https://github.com/permitio/permit-js/releases/tag/0.8.0) · 2026-12-25
+
+### Before you upgrade
+
+- Import from `@permitio/permit-js` only. The package has an `exports` map now, so imports of
+  `@permitio/permit-js/dist/*` no longer resolve.
+- The type declarations need TypeScript 4.5 or newer.
+- `frontendOnly` login takes the environment's ID as `envId`, and refuses a key before any
+  request.
+- `login()` rejects when the login route's answer has no `url`, for every method that reads one.
+- `login()` refuses a `permitApiUrl` that has a query or a fragment.
+- `login()` and `logout()` take only http and https addresses, and paths on the page's origin. This
+  covers `loginUrl`, `elementIframeUrl`, the argument of `logout()` and the address that a login
+  route answers with. `logout()` as a click handler gets the event as its argument and refuses it:
+  use `() => permit.elements.logout()`.
+- After a `supportsPrivateBrowser` login, `logout()` ends the delivery of a token to every Element on
+  the page. Call it when the user signs out, not when you remove one of several Elements, for
+  example in the cleanup of a React effect.
+- Upgrade every bundle on a page together. Bundles share a login only when they have the same
+  version of the SDK, so `logout()` in one bundle doesn't end the login of a bundle that has
+  another version. Before, every bundle used the copy that loaded first.
+- `permit.proxy` sends no requests. Its service no longer exists, so every call is rejected.
+- TypeScript: `window._permit` is no longer declared, use the import. An object typed as
+  `typeof permit`, such as a test double, also needs `default`, `LoginMethod` and `ApproveError`.
+
+### Added
+
+- An ES module build next to the CommonJS one, each with its own type declarations.
+  `import permit from '@permitio/permit-js'` gives the SDK itself in native ES modules too.
+  Code that uses `permit.default`, `permit.LoginMethod` or `permit.ApproveError` keeps working
+  until 1.0.
+- The types `LoginOptions` and `ApproveOptions`, other names for `LoginInterface` and
+  `ApproveInterface`.
+
+### Changed
+
+- The package has no runtime dependencies. Axios and Ky are gone.
+- `login()` gives the login page up to 10 seconds, instead of 3 seconds. When the page has
+  loaded and does not answer, `login()` rejects 3 seconds later.
+- Each request uses only the credentials of its own call. The SDK does not log failed requests.
+- A refused `frontendOnly` login reports the reason that Permit gives.
+- After a `supportsPrivateBrowser` login, the next `login()` with the same `elementIframeUrl`
+  replaces a token that is still on its way to the Element. Two Elements with a login each both get
+  their token, as before.
+- When the page does not have the iframe of `elementIframeUrl`, the SDK writes one console warning
+  after about 20 seconds, instead of an info line for each try. It still looks for the iframe until
+  it is there.
+- A second `login()` while the page is connected still resolves `true` without a request. It now
+  writes a console warning, once per page, instead of an info line for each call.
+- The build is ES2020 code that also uses `String.prototype.replaceAll`. The build of 0.7.0 was
+  ES2015.
 - Importing the SDK outside a browser no longer writes a warning.
 
 ### Fixed
 
-- `logout()` settles as soon as Permit answers. It took 10 seconds.
 - `approve()` settles within 10 seconds, also when the body of the answer stalls.
-- An Element that loads slowly gets its token: `mount()` sends it for up to 30 seconds after each
-  load of the iframe, instead of 8 seconds in total.
 - `permitApiUrl` can end with a `/`.
+- An Element that loads slowly gets its token: the SDK sends it for up to 30 seconds after it has
+  found the iframe, instead of 8 seconds.
 - The `tenant` of a cookie login reaches the login route when `loginUrl` has a `#` part too.
+- `logout()` removes its hidden iframe after 10 seconds at the latest. A logout request that is
+  still open then is cancelled. Before, the iframe could stay in the page.
+
+### Deprecated
+
+1.0 removes these. Each writes one console warning per page when you use it. The
+[migration guide](MIGRATION.md) says what to do instead.
+
+- `permit.proxy`
+- `userKeyClaim` in `login()`
+- `user_key_claim` in `approve()`
+- `attributes` in `approve()`, deprecated since 0.7.0
+
+1.0 removes these too, without a console warning in 0.8. You can change them now.
+
+- `permit.default`, `permit.LoginMethod`, `permit.ApproveError` and `window._permit`: use the import
+- the types `LoginInterface` and `ApproveInterface`: use `LoginOptions` and `ApproveOptions`
+- the types of `permit.proxy`
+
+1.0 replaces these. Only the types mark them, because their replacements come with 1.0.
+
+- `elementIframeUrl` in `login()`
+- `trustedOrigins` in `login()`
+- the address in `logout(logoutUrl)`
 
 Thanks to [@obsd](https://github.com/obsd) for
 [#12](https://github.com/permitio/permit-js/pull/12) and

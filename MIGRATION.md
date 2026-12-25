@@ -1,6 +1,6 @@
 # Migrating to @permitio/permit-js 1.0
 
-This guide covers the upgrade from 0.5, 0.6 or 0.7. It describes the changes we know. The
+This guide covers the upgrade from 0.5, 0.6, 0.7 or 0.8. It describes the changes we know. The
 [guide on `main`](https://github.com/permitio/permit-js/blob/main/MIGRATION.md) can have later
 additions.
 
@@ -20,8 +20,8 @@ of `logout()` (A2) and handle errors (E1).
 A coding agent can do this with the
 [skill in this package](skills/permit-js-1-migration/SKILL.md).
 
-1.0 is ES2022 code, built for Chrome and Edge 107, Firefox 104, Safari 16 and later. Earlier
-versions were ES2015 code. For older browsers, let your bundler compile this package too.
+1.0 is ES2022 code, built for Chrome and Edge 107, Firefox 104, Safari 16 and later. 0.8 was ES2020
+code, and earlier versions ES2015. For older browsers, let your bundler compile this package too.
 The type declarations need TypeScript 4.5 or newer.
 
 ## Changes that TypeScript does not find
@@ -43,7 +43,7 @@ logs in and replaces the session of the page.
   result.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export async function switchTenant(tenant: string): Promise<void> {
@@ -71,7 +71,7 @@ export async function switchTenant(tenant: string): Promise<void> {
 
 ### A2 · `logout()` is true only when Permit confirmed it
 
-`logout()` resolved `true` at once in 0.5, and after a wait of up to 10 seconds in 0.6 and 0.7. In
+`logout()` resolved `true` at once in 0.5, and after a wait of up to 10 seconds in 0.6 to 0.8. In
 1.0 it takes a moment, and `true` means that Permit confirmed the end of the session. `false` means
 that it did not within 10 seconds, or that this page knows no session.
 
@@ -82,7 +82,7 @@ The page knows the session of its own `login()`. After a reload, pass `envId`. W
 other than Permit's cloud, pass its addresses too (C3).
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 export async function signOut(): Promise<void> {
@@ -112,7 +112,7 @@ for it, then mount all of them.
 After a reload, a session with a cookie is still there: `mount()` works without a new `login()`.
 
 ```ts
-// Before (0.5 to 0.7): called for each element. Only the first call logged in.
+// Before (0.5 to 0.8): called for each element. Only the first call logged in.
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export async function showElement(container: HTMLElement, src: string): Promise<void> {
@@ -152,7 +152,7 @@ login that succeeded, until `logout()` or the next `login()` is called. The type
 Code can't set it any more. To log in again, call `login()` (A1).
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 const elements = permit.elements as unknown as { isConnected: boolean };
@@ -175,7 +175,7 @@ With the option `tenant` and a `tenant` parameter in `loginUrl`, a cookie login 
 Pass the tenant's key as it is. The SDK encodes it for the address, which 0.5 did not.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (tenant: string): Promise<boolean> =>
@@ -205,7 +205,7 @@ with or without dashes. The dashboard's **Generate Code** dialog shows it as `en
 of the iframe. If you build that address yourself, `elementUrl()` does it for you.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 export const src = 'https://embed.permit.io/user-management?envId=production&darkMode=true';
 ```
 
@@ -226,7 +226,7 @@ export const src = permit.elements.elementUrl({
 `loginWithAjax()`. None of them was in the types. Keep the signed-in user in your own code.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 const elements = permit.elements as unknown as { me?: { actor?: { email?: string } } };
@@ -257,7 +257,7 @@ refuses a `frontendOnly` login, `message` no longer names the user or the tenant
 | Another string | `LOGIN_REFUSED` |
 | `Error('Error while trying to login…')` | `LOGIN_REFUSED` with the HTTP `status`, `REQUEST_FAILED` without an answer, `INVALID_RESPONSE` for an answer without the address or token |
 | `Error('The Permit Elements login request took longer…')` | `TIMEOUT` |
-| `Error('The Permit Elements login did not answer…')`; 0.5 never settled | `TIMEOUT` after 10 seconds, or `INVALID_RESPONSE` 3 seconds after a page without an answer has loaded |
+| `Error('The Permit Elements login did not answer…')`, `Error('The login page gave no answer…')`; 0.5 never settled | `TIMEOUT` after 10 seconds, or `INVALID_RESPONSE` 3 seconds after a page without an answer has loaded |
 | `Error('When using … must be defined')` | `INVALID_OPTIONS` |
 
 - Don't use `instanceof`: a page can hold the ES module and the CommonJS file of the package, each
@@ -270,7 +270,7 @@ refuses a `frontendOnly` login, `message` no longer names the user or the tenant
 - Test mocks that reject with a string need `new ElementsError('USER_NOT_FOUND', 'User not found')`.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 export function loginErrorText(error: unknown): string {
   if (typeof error === 'string') {
     return error.startsWith('User not found') ? 'Ask your admin for access.' : error;
@@ -305,7 +305,7 @@ export function loginErrorText(error: unknown): string {
 In 0.5 and 0.6 every failure was a plain `Error`.
 
 ```ts
-// Before (0.7)
+// Before (0.7 to 0.8)
 import { ApproveError } from '@permitio/permit-js';
 
 export function approveErrorText(error: unknown): string {
@@ -337,7 +337,7 @@ ignored. TypeScript doesn't find one in an object that you build before the call
 `loginMethod` and `headers` with one name in two spellings are refused too.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (tenant?: string): Promise<boolean> =>
@@ -371,7 +371,7 @@ Keep both in one object and pass it to every call. A call that gets none uses th
 `login()` call in this page. After a reload there is none, so pass them again.
 
 ```ts
-// Before (0.6 and 0.7)
+// Before (0.6 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (): Promise<boolean> =>
@@ -408,7 +408,7 @@ Only the request of a `frontendOnly` login goes to the proxy. The hidden iframes
 `logout()`, the request of `approve()` and the Elements go to Permit directly.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (userJwt: string, tenant: string, envId: string): Promise<boolean> =>
@@ -443,7 +443,7 @@ both, `sub` and `{}` by default. 1.0 sends neither, so change the stubs and test
 A8 is about the options.
 
 ```ts
-// Before (0.5 to 0.7): the body of the request of approve()
+// Before (0.5 to 0.8): the body of the request of approve()
 export const body = { email: 'invited-user@example.com', user_key_claim: 'sub', attributes: {} };
 ```
 
@@ -460,7 +460,7 @@ redirects to it, `login()` rejects with `INVALID_RESPONSE`. Your login route its
 redirect.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 export const routes = {
   '/api/permit/login': () => Response.json({ url: '/api/permit/go' }),
   '/api/permit/go': (redirectUrl: string) => Response.redirect(redirectUrl),
@@ -480,7 +480,7 @@ Their requests fail with `REQUEST_FAILED` when the server behind `permitApiUrl` 
 example from `http` to `https`. Pass the final address.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 export const permitApiUrl = 'http://permit-api.example.com';
 ```
 
@@ -505,7 +505,7 @@ or an IP address, that is the origin of `permitApiUrl` itself. `login()` no long
 from `https://embed.permit.io`.
 
 ```ts
-// Before (0.5 to 0.7): the page of the stand-in, by its address
+// Before (0.5 to 0.8): the page of the stand-in, by its address
 export const pages = { '/v2/auth/logout': '<p>Logged out</p>' };
 ```
 
@@ -531,7 +531,7 @@ reject with `INVALID_OPTIONS` before any request. What A9, C1 and C2 name is `un
 refuses that too: use `() => permit.elements.logout()`. A2 describes the result.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 export const logOut = (): Promise<boolean> =>
@@ -571,7 +571,7 @@ page use this one login, so a page can't hold logins to two tenants at once any 
   `url`.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export async function showUsers(container: HTMLElement, envId: string): Promise<void> {
@@ -609,7 +609,7 @@ export async function showUsers(container: HTMLElement, envId: string): Promise<
 Pass the address where the deployment serves the elements, as in C3. It is one address, not a list.
 
 ```ts
-// Before (0.6 and 0.7)
+// Before (0.6 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (): Promise<boolean> =>
@@ -646,7 +646,7 @@ A deployment other than Permit's cloud can be older than this setting. Check tha
 setting, Permit reads `sub`.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (userJwt: string, tenant: string, envId: string): Promise<boolean> =>
@@ -678,7 +678,7 @@ Its service no longer exists, so its calls already failed. Call your own backend
 permission there with a [server SDK](https://docs.permit.io/sdk/sdks-overview/).
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 export const readDocument = (token: string): Promise<unknown> =>
@@ -696,7 +696,7 @@ export const readDocument = (token: string): Promise<Response> =>
 ### C1 · `window._permit` is gone
 
 Import the package where you need it. Two copies of one version on a page share the login. Two
-different versions don't, so load one version.
+different versions don't, so load one version. 0.8 has `window._permit` too, but not in its types.
 
 ```ts
 // Before (0.5 to 0.7)
@@ -721,7 +721,7 @@ In an ES module project, the default import of 0.5 to 0.7 was the whole module, 
 `require('@permitio/permit-js').default` stays.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 export const logOut = (): Promise<boolean> => permit.default.elements.logout();
@@ -736,7 +736,7 @@ export const logOut = (): Promise<boolean> => permit.elements.logout();
 
 ### C4 · Only the package itself can be imported
 
-Imports of `@permitio/permit-js/dist/*` no longer work. Import from `@permitio/permit-js`.
+Imports of `@permitio/permit-js/dist/*` stopped working in 0.8. Import from `@permitio/permit-js`.
 
 The package has no dependencies any more. Delete the overrides that your package manager has for its
 `axios` or `ky`, and add these packages to your own dependencies if your code imports them.
@@ -767,7 +767,7 @@ export const loginMethod = LoginMethod.cookie;
 `elementUrl()`, and its `login()` resolves `true`, not `boolean`.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { type LoginInterface } from '@permitio/permit-js';
 
 export const logIn = (options: LoginInterface): Promise<boolean> => permit.elements.login(options);
@@ -786,7 +786,7 @@ export const logIn = (options: LoginOptions): Promise<boolean> => permit.element
 before, and so does `'cookie'`. As a type, one method is `typeof LoginMethod.cookie`.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import type { LoginMethod } from '@permitio/permit-js';
 
 export type RouteMethod = LoginMethod.cookie | LoginMethod.bearer;
@@ -805,7 +805,7 @@ The result was `any`. Now it has `id`, `key` and an `email` that can be missing 
 field that is not in the type before you use it.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
 
 export async function approve(inviteCode: string, token: string): Promise<string> {
@@ -845,7 +845,7 @@ or `headers`, not both.
 object for each method, as here.
 
 ```ts
-// Before (0.5 to 0.7)
+// Before (0.5 to 0.8)
 import permit, { LoginMethod } from '@permitio/permit-js';
 
 export const logIn = (token?: string): Promise<boolean> =>
@@ -875,7 +875,7 @@ export const logIn = (token?: string): Promise<boolean> => {
 It takes the code and the message first. Only tests should need it.
 
 ```ts
-// Before (0.7)
+// Before (0.7 to 0.8)
 import { ApproveError } from '@permitio/permit-js';
 
 export const refused = new ApproveError(403, 'The invitation has expired.');

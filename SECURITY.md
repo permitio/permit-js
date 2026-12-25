@@ -47,7 +47,7 @@ npm audit signatures
 npm view @permitio/permit-js@1.0.0 dist.attestations
 ```
 
-From 1.0.0, the workflow also attests the package archive on GitHub. With the GitHub CLI, check
+From 0.8.0, the workflow also attests the package archive on GitHub. With the GitHub CLI, check
 that an archive came from it:
 
 ```sh
