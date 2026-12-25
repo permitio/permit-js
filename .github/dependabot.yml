@@ -7,6 +7,10 @@ updates:
     cooldown: { default-days: 7, semver-major-days: 14 }
     open-pull-requests-limit: 5
     commit-message: { prefix: deps, prefix-development: deps-dev }
+    ignore:
+      # The types follow the Node.js version in .nvmrc.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
       tooling:
         patterns: ['typescript', 'oxlint', 'oxfmt', 'vitest', '@vitest/*', '@j178/prek']
