@@ -8,6 +8,7 @@ export enum LoginMethod {
   supportsPrivateBrowser = 'supportsPrivateBrowser',
 }
 
+/** @deprecated Use `LoginOptions`, the same type. Removed in 1.0. */
 export interface LoginInterface {
   loginMethod: LoginMethod;
   loginUrl?: string;
@@ -47,6 +48,7 @@ export interface LoginInterface {
   elementIframeUrl?: string;
 }
 
+/** @deprecated Use `ApproveOptions`, the same type. Removed in 1.0. */
 export interface ApproveInterface {
   inviteCode: string;
   email: string;
@@ -72,12 +74,13 @@ export interface ApproveInterface {
   permitApiUrl?: string;
 }
 
-/** Another name for LoginInterface. */
+/** The options of `login()`. */
 export type LoginOptions = LoginInterface;
 
-/** Another name for ApproveInterface. */
+/** The options of `approve()`. */
 export type ApproveOptions = ApproveInterface;
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface FoAzInterface {
   proxyId: string;
   token: string;
@@ -125,16 +128,19 @@ export interface Elements {
   };
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface Proxy {
   getProxy: (options: FoAzInterface) => PermitProxy;
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface getInterface {
   url: string;
   params?: any;
   headers?: any;
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface postInterface {
   url: string;
   data?: any;
@@ -142,6 +148,7 @@ export interface postInterface {
   headers?: any;
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface putInterface {
   url: string;
   data?: any;
@@ -149,6 +156,7 @@ export interface putInterface {
   headers?: any;
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface deleteInterface {
   url: string;
   data?: any;
@@ -156,6 +164,7 @@ export interface deleteInterface {
   headers?: any;
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface patchInterface {
   url: string;
   data?: any;
@@ -163,6 +172,7 @@ export interface patchInterface {
   headers?: any;
 }
 
+/** @deprecated It belongs to `permit.proxy`. Removed in 1.0. */
 export interface PermitProxy {
   get: (options: getInterface) => Promise<any>;
   post: (options: postInterface) => Promise<any>;

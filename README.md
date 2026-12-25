@@ -150,7 +150,17 @@ Each of these writes one console warning per page when you use it.
 | `user_key_claim` in `approve()` | Delete the option, for the same reason. |
 | `attributes` in `approve()` | Delete the option. It is not applied. Set user attributes from your backend. |
 
-Keep using these three in 0.8. TypeScript marks them as deprecated, and the console stays quiet.
+These write nothing to the console. You can change them now.
+
+| Name | What to use |
+| --- | --- |
+| `permit.default` | The default import itself. |
+| `permit.LoginMethod`, `permit.ApproveError` | `import { ApproveError, LoginMethod } from '@permitio/permit-js'` |
+| `window._permit` | The import. |
+| The types `LoginInterface` and `ApproveInterface` | `LoginOptions` and `ApproveOptions`. |
+| The types of `permit.proxy` | Remove them with it. |
+
+Keep using these three until you upgrade to 1.0. They write nothing to the console either.
 
 | Name | What 1.0 has instead |
 | --- | --- |
