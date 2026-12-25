@@ -86,7 +86,11 @@ afterEach(() => {
 });
 
 // A login without an answer says that a deployment other than Permit SaaS must pass permitApiUrl.
-const NO_ANSWER = /did not answer.*permitApiUrl/u;
+const NO_ANSWER = /did not answer within 10 seconds;.*permitApiUrl/u;
+// A login page that loaded and gave no answer says what can be the reason.
+const LOADED_WITHOUT_ANSWER =
+  "The login page gave no answer: the login route did not redirect to Permit's login address, " +
+  'the login link was used or has expired, or permitApiUrl does not name this deployment.';
 
 const flush = () =>
   new Promise<void>((resolve) => {
@@ -366,7 +370,7 @@ test('login ignores answers from another origin or another window, then times ou
   expect(elements.isConnected).toBe(false);
   expect(elements.me).toBeUndefined();
 
-  vi.advanceTimersByTime(3000);
+  vi.advanceTimersByTime(10_000);
   await expect(login).rejects.toThrow(NO_ANSWER);
   expect(elements.isConnected).toBe(false);
   expect(listeners.size).toBe(0);
@@ -384,7 +388,7 @@ test('login ignores an error answer from another origin', async () => {
   });
   expect(listeners.size).toBe(1);
 
-  vi.advanceTimersByTime(3000);
+  vi.advanceTimersByTime(10_000);
   await expect(login).rejects.toThrow(NO_ANSWER);
 });
 
@@ -414,7 +418,7 @@ test('once its iframe is gone, login ignores a message without a source', async 
   iframe.remove();
 
   post({ origin: 'https://embed.api.permit.io', source: null, data: { success: true, me: {} } });
-  vi.advanceTimersByTime(3000);
+  vi.advanceTimersByTime(10_000);
 
   await expect(login).rejects.toThrow(NO_ANSWER);
   expect(elements.isConnected).toBe(false);
@@ -441,10 +445,96 @@ test('the timeout still settles login when the page already removed the iframe',
   const { login, iframe } = startLogin(elements);
   iframe.remove();
 
-  vi.advanceTimersByTime(3000);
+  vi.advanceTimersByTime(10_000);
 
   await expect(login).rejects.toThrow(NO_ANSWER);
   expect(listeners.size).toBe(0);
+});
+
+// How `login` settled, if it did, once `ms` more have passed.
+async function after(ms: number, login: Promise<boolean>): Promise<unknown> {
+  let outcome: unknown = 'still waiting';
+  void login.then(
+    (value) => {
+      outcome = value;
+    },
+    (error: Error) => {
+      outcome = error.message;
+    },
+  );
+  vi.advanceTimersByTime(ms);
+  await flush();
+  return outcome;
+}
+
+test('a login frame that never loads has 10 seconds to answer', async () => {
+  const { login } = startLogin(new PermitElements());
+
+  await expect(after(9999, login)).resolves.toBe('still waiting');
+  expect(appended).toHaveLength(1);
+  await expect(after(1, login)).resolves.toMatch(NO_ANSWER);
+  expect(appended).toHaveLength(0);
+  expect(listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a login frame that loaded has 3 more seconds to answer', async () => {
+  const { login, iframe } = startLogin(new PermitElements());
+
+  await expect(after(1000, login)).resolves.toBe('still waiting');
+  iframe.loaded();
+  await expect(after(2999, login)).resolves.toBe('still waiting');
+  expect(appended).toHaveLength(1);
+  await expect(after(1, login)).resolves.toBe(LOADED_WITHOUT_ANSWER);
+  expect(appended).toHaveLength(0);
+  expect(listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('each load of the login frame starts its 3 seconds again, within the 10', async () => {
+  const { login, iframe } = startLogin(new PermitElements());
+
+  iframe.loaded();
+  await expect(after(2500, login)).resolves.toBe('still waiting');
+  iframe.loaded();
+  await expect(after(2500, login)).resolves.toBe('still waiting');
+  iframe.loaded();
+  await expect(after(2500, login)).resolves.toBe('still waiting');
+  iframe.loaded();
+  await expect(after(2499, login)).resolves.toBe('still waiting');
+  await expect(after(1, login)).resolves.toMatch(NO_ANSWER);
+});
+
+test('a slow login page that answers after 9 seconds logs in', async () => {
+  const elements = new PermitElements();
+  const { login, iframe } = startLogin(elements);
+
+  await expect(after(9000, login)).resolves.toBe('still waiting');
+  iframe.loaded();
+  await expect(after(900, login)).resolves.toBe('still waiting');
+  post({
+    origin: `https://${ENV_ID}.embed.api.permit.io`,
+    source: iframe.contentWindow,
+    data: { success: true, me: {} },
+  });
+
+  await expect(login).resolves.toBe(true);
+  expect(elements.isConnected).toBe(true);
+});
+
+test.each([
+  { success: true, me: {} },
+  { success: false, error: 'denied' },
+])('the answer %j ends the wait and removes the login frame', async (data) => {
+  const { login, iframe } = startLogin(new PermitElements());
+  iframe.loaded();
+
+  post({ origin: 'https://embed.api.permit.io', source: iframe.contentWindow, data });
+
+  await login.catch(() => {});
+  expect(appended).toHaveLength(0);
+  expect(listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('a login that cannot add its iframe stops listening', async () => {
@@ -457,6 +547,7 @@ test('a login that cannot add its iframe stops listening', async () => {
     elements.login({ loginUrl: 'https://app.example.com/login', loginMethod: LoginMethod.cookie }),
   ).rejects.toThrow('no body');
   expect(listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('a second login waits for the first, then finds it connected', async () => {
@@ -476,7 +567,7 @@ test('a second login waits for the first, then finds it connected', async () => 
   });
   await expect(login).resolves.toBe(true);
   await expect(second).resolves.toBe(true);
-  expect(appended).toHaveLength(1);
+  expect(appended).toHaveLength(0);
   expect(console.info).toHaveBeenCalledWith(expect.stringContaining('Already connected'));
 });
 
@@ -589,7 +680,7 @@ test('a bearer login uses its own token during concurrent approval', async () =>
 
   const sent = sentRequests(fetchMock).find(({ url }) => url === 'https://app.example.com/login');
   expect(sent?.headers.get('authorization')).toBe('Bearer login-token');
-  vi.advanceTimersByTime(3000);
+  vi.advanceTimersByTime(10_000);
   await expect(login).rejects.toThrow(NO_ANSWER);
 });
 
@@ -664,16 +755,17 @@ test('a second logout waits for the first', async () => {
   await expect(second).resolves.toBe(false);
 });
 
-test('a slow logout keeps its iframe until the request has loaded', async () => {
+test('a logout whose frame never loads waits 10 seconds, then removes the frame', async () => {
   const elements = new PermitElements();
   elements.me = { actor: { env_id: ENV_ID } };
   const logout = elements.logout();
-  const [iframe] = appended;
 
-  vi.advanceTimersByTime(10_000);
+  vi.advanceTimersByTime(9999);
+  await flush();
+  expect(appended).toHaveLength(1);
+
+  vi.advanceTimersByTime(1);
   await expect(logout).resolves.toBe(true);
-  expect(appended).toEqual([iframe]);
-  iframe.loaded();
   expect(appended).toHaveLength(0);
 });
 
@@ -690,6 +782,7 @@ test("logout loads the environment's logout URL and resolves once it has loaded"
 
   await expect(logout).resolves.toBe(true);
   expect(appended).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
   expect(elements.isConnected).toBe(false);
   expect(elements.me).toBeUndefined();
 });
@@ -801,15 +894,32 @@ test("a logout after a login's logout has nothing to end", async () => {
   await expect(second).resolves.toBe(false);
 });
 
-test('a logout that cannot add its iframe rejects, and the next call still runs', async () => {
-  (globalThis as any).document.body.append = () => {
+test('a logout that cannot add its iframe rejects, and can be tried again', async () => {
+  const elements = new PermitElements();
+  const { login, iframe } = startLogin(elements);
+  post({
+    origin: `https://${ENV_ID}.embed.api.permit.io`,
+    source: iframe.contentWindow,
+    data: { success: true, me: { actor: { env_id: ENV_ID } } },
+  });
+  await expect(login).resolves.toBe(true);
+  const { body } = (globalThis as any).document;
+  body.append = () => {
     throw new TypeError('no body');
   };
-  const elements = new PermitElements();
-  elements.me = { actor: { env_id: ENV_ID } };
 
   await expect(elements.logout()).rejects.toThrow('no body');
   expect(vi.getTimerCount()).toBe(0);
+  expect(elements.isConnected).toBe(false);
+
+  body.append = attach;
+  const logout = elements.logout();
+  expect(appended.map(({ src }) => src)).toEqual([
+    `https://${ENV_ID}.embed.api.permit.io/v2/auth/logout`,
+  ]);
+  appended[0].loaded();
+  await expect(logout).resolves.toBe(true);
+  expect(elements.me).toBeUndefined();
   await expect(elements.logout()).resolves.toBe(false);
 });
 
@@ -871,7 +981,7 @@ test('login waits for a logout still loading', async () => {
   await flush();
   expect(appended).toHaveLength(1);
   expect(appended[0]).not.toBe(logoutIframe);
-  vi.advanceTimersByTime(3000);
+  vi.advanceTimersByTime(10_000);
   await expect(login).rejects.toThrow(NO_ANSWER);
 });
 

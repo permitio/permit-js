@@ -7,10 +7,12 @@ import { sendTokenToIframe } from '#src/send-token';
 export const PERMIT_URL: RegExp = /^https:\/\/([a-z0-9]{32}\.)?embed(\.api)?(\.stg)?\.permit\.io$/u;
 const PERMIT_API_URL = 'https://api.permit.io';
 const PERMIT_STG_API_URL = 'https://api.stg.permit.io';
-// How long the login iframe lives; no answer can arrive once it is removed.
-const IFRAME_LIFETIME_MS = 3000;
-// How long logout() waits for its request before resolving. Its iframe stays until it has
-// loaded, so a slow request still completes.
+// How long the login iframe may take to answer: every redirect and the login page are in it.
+const LOGIN_FRAME_MS = 10_000;
+// How long it may still take once a page has loaded in it. Permit's login page answers while it
+// loads, so without an answer it was another page, which may still lead to the login page.
+const AFTER_LOAD_MS = 3000;
+// How long logout() waits for its iframe before it resolves.
 const LOGOUT_WAIT_MS = 10_000;
 // How long the body of a failed approve may take: its status is known, so approve() does not
 // wait out the request's own limit. A body still unread then is cancelled: the request is
@@ -456,7 +458,13 @@ export class PermitElements {
       // The login iframe's window, kept from when it was added: removing the iframe nulls
       // its contentWindow, which must not then match a message without a source.
       let frameWindow: Window | null = null;
-      const stopListening = () => window.removeEventListener('message', onMessage, false);
+      let afterLoad: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        clearTimeout(limit);
+        clearTimeout(afterLoad);
+        window.removeEventListener('message', onMessage, false);
+        iframe.remove();
+      };
       const onMessage = (msg: MessageEvent) => {
         // Only our login iframe answers, and only from a Permit embed origin. A success
         // answer also sets where logout() and approve() go, so it is never taken from
@@ -465,7 +473,7 @@ export class PermitElements {
           return;
         }
         if (msg.data?.success === true && isPermitEmbedOrigin(msg.origin, permitApiUrl)) {
-          stopListening();
+          finish();
           this.isConnected = true;
           this.me = msg.data.me;
           // Later calls for other environments go to the deployment that answered: the one
@@ -483,31 +491,40 @@ export class PermitElements {
           msg.data?.success === false &&
           isPermitEmbedOrigin(msg.origin, permitApiUrl, trusted)
         ) {
-          stopListening();
+          finish();
           this.isConnected = false;
           reject(loginError(msg.data.error));
         }
       };
+      const giveUp = (reason: string) => {
+        finish();
+        reject(new Error(reason));
+      };
+      const limit = setTimeout(() => {
+        giveUp(
+          `The Permit Elements login did not answer within ${LOGIN_FRAME_MS / 1000} seconds; ` +
+            'not connected. A deployment other than Permit SaaS must pass its API URL as ' +
+            'permitApiUrl.',
+        );
+      }, LOGIN_FRAME_MS);
+      iframe.addEventListener('load', () => {
+        clearTimeout(afterLoad);
+        afterLoad = setTimeout(() => {
+          giveUp(
+            'The login page gave no answer: the login route did not redirect to ' +
+              "Permit's login address, the login link was used or has expired, or " +
+              'permitApiUrl does not name this deployment.',
+          );
+        }, AFTER_LOAD_MS);
+      });
       window.addEventListener('message', onMessage, false);
       try {
         document.body.append(iframe);
       } catch (error) {
-        stopListening();
+        finish();
         throw error;
       }
       frameWindow = iframe.contentWindow;
-      // No answer can come once the iframe is gone: login() rejects. After an answer,
-      // reject() is a no-op.
-      setTimeout(() => {
-        iframe.remove();
-        stopListening();
-        reject(
-          new Error(
-            'The Permit Elements login did not answer; not connected. A deployment other ' +
-              'than Permit SaaS must pass its API URL as permitApiUrl.',
-          ),
-        );
-      }, IFRAME_LIFETIME_MS);
     });
   };
 
@@ -588,8 +605,6 @@ export class PermitElements {
       }
       logoutUrl = `${embedOrigin}/v2/auth/logout`;
     }
-    this.me = undefined;
-    this.sessionOrigin = undefined;
     const iframe = document.createElement('iframe');
     iframe.id = 'permit-iframe-logout';
     iframe.style.width = '1px';
@@ -598,25 +613,25 @@ export class PermitElements {
     iframe.src = logoutUrl;
     iframe.style.top = '-10px';
     iframe.style.left = '-10px';
-    // Resolve once the logout request has loaded, or after LOGOUT_WAIT_MS. The iframe is
-    // removed only once it has loaded: removing it earlier would cancel the request.
+    // The iframe is removed only once it has loaded or the wait is over: removing it earlier
+    // would cancel the request.
     return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(true), LOGOUT_WAIT_MS);
-      iframe.addEventListener(
-        'load',
-        () => {
-          clearTimeout(timer);
-          iframe.remove();
-          resolve(true);
-        },
-        { once: true },
-      );
+      const finish = () => {
+        clearTimeout(timer);
+        iframe.remove();
+        resolve(true);
+      };
+      const timer = setTimeout(finish, LOGOUT_WAIT_MS);
+      iframe.addEventListener('load', finish, { once: true });
       try {
         document.body.append(iframe);
       } catch (error) {
         clearTimeout(timer);
         throw error;
       }
+      // Kept until here, so a logout that couldn't add its iframe can be tried again.
+      this.me = undefined;
+      this.sessionOrigin = undefined;
     });
   };
 

@@ -71,8 +71,8 @@ export interface Elements {
    * URL nor a path on the page's origin or has a query or fragment, a frontendOnly login's
    * envId is not an environment id, a trustedOrigins entry is not an http(s) URL, the login
    * request fails or takes over 10 seconds, the login iframe can't be added, or it
-   * gets no answer within 3 seconds of being added (e.g. a deployment other than Permit SaaS
-   * did not pass permitApiUrl).
+   * gets no answer within 10 seconds of being added or 3 seconds of loading a page (e.g. a
+   * deployment other than Permit SaaS did not pass permitApiUrl).
    */
   login: (options: LoginInterface) => Promise<boolean>;
   /**
