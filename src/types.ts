@@ -11,6 +11,7 @@ export enum LoginMethod {
 /** @deprecated Use `LoginOptions`, the same type. Removed in 1.0. */
 export interface LoginInterface {
   loginMethod: LoginMethod;
+  /** Your app's login route: an http(s) URL, or a path on the page's origin. */
   loginUrl?: string;
   tenant?: string;
   token?: string;
@@ -41,7 +42,8 @@ export interface LoginInterface {
    */
   trustedOrigins?: readonly string[];
   /**
-   * The exact `src` of the element's iframe. For supportsPrivateBrowser.
+   * The `src` of the element's iframe: an http(s) URL, or a path on the page's origin. For
+   * supportsPrivateBrowser, which needs one login() for each element.
    *
    * @deprecated Keep it until you upgrade to 1.0, which shows an element with `mount()` instead.
    */
@@ -91,9 +93,13 @@ export interface Elements {
    * Runs after any login() or logout() still running. Resolves true once connected. When
    * already connected it resolves true and sends nothing: call logout() before another user or
    * tenant logs in. A supportsPrivateBrowser login resolves true once its login request
-   * returns, and then hands the token to the element iframe (isConnected stays false).
+   * returns, and then hands the token to the element iframe (isConnected stays false): it looks
+   * for the iframe until the page has it, and sends the token until the element confirms, for at
+   * most 30 seconds. The next login() for the same elementIframeUrl replaces that, and logout()
+   * ends it.
    * Rejects with the error page's message (a string) on an error answer, and with an Error
-   * when an option the login method needs is missing, permitApiUrl is neither an http(s)
+   * when an option the login method needs is missing, loginUrl, elementIframeUrl or the address
+   * in the login request's answer is not an http(s) URL, permitApiUrl is neither an http(s)
    * URL nor a path on the page's origin or has a query or fragment, a frontendOnly login's
    * envId is not an environment id, a trustedOrigins entry is not an http(s) URL, the login
    * request fails or takes over 10 seconds, the login iframe can't be added, or it
@@ -112,13 +118,14 @@ export interface Elements {
   approve: (options: ApproveInterface) => Promise<any>;
   logout: {
     /**
-     * Runs after any login() or logout() still running. Resolves true once the logout URL of the
-     * session this page logged in has loaded or after 10 seconds, or false when no session is
-     * known here to end. Rejects if its iframe can't be added.
+     * Stops handing tokens to element iframes at once. The rest runs after any login() or
+     * logout() still running. Resolves true once the logout URL of the session this page logged
+     * in has loaded or after 10 seconds, or false when no session is known here to end, as after
+     * a supportsPrivateBrowser login. Rejects if its iframe can't be added.
      */
     (): Promise<boolean>;
     /**
-     * As without an argument, but loads `logoutUrl`.
+     * As without an argument, but loads `logoutUrl`. Rejects if that is not an http(s) URL.
      *
      * @deprecated Keep it until you upgrade to 1.0, which takes the environment's id instead:
      * `logout({ envId })`.

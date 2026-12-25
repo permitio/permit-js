@@ -14,6 +14,16 @@ This log covers the [GitHub releases](https://github.com/permitio/permit-js/rele
   request.
 - `login()` rejects when the login route's answer has no `url`, for every method that reads one.
 - `login()` refuses a `permitApiUrl` that has a query or a fragment.
+- `login()` and `logout()` take only http and https addresses, and paths on the page's origin. This
+  covers `loginUrl`, `elementIframeUrl`, the argument of `logout()` and the address that a login
+  route answers with. `logout()` as a click handler gets the event as its argument and refuses it:
+  use `() => permit.elements.logout()`.
+- After a `supportsPrivateBrowser` login, `logout()` ends the delivery of a token to every Element on
+  the page. Call it when the user signs out, not when you remove one of several Elements, for
+  example in the cleanup of a React effect.
+- Upgrade every bundle on a page together. Bundles share a login only when they have the same
+  version of the SDK, so `logout()` in one bundle doesn't end the login of a bundle that has
+  another version. Before, every bundle used the copy that loaded first.
 - `permit.proxy` sends no requests. Its service no longer exists, so every call is rejected.
 - TypeScript: `window._permit` is no longer declared, use the import. An object typed as
   `typeof permit`, such as a test double, also needs `default`, `LoginMethod` and `ApproveError`.
@@ -32,8 +42,14 @@ This log covers the [GitHub releases](https://github.com/permitio/permit-js/rele
 - The package has no runtime dependencies. Axios and Ky are gone.
 - `login()` gives the login page up to 10 seconds, instead of 3 seconds. When the page has
   loaded and does not answer, `login()` rejects 3 seconds later.
-- `login()` and `approve()` send their requests with `fetch`, without a library.
+- Each request uses only the credentials of its own call. The SDK does not log failed requests.
 - A refused `frontendOnly` login reports the reason that Permit gives.
+- After a `supportsPrivateBrowser` login, the next `login()` with the same `elementIframeUrl`
+  replaces a token that is still on its way to the Element. Two Elements with a login each both get
+  their token, as before.
+- When the page does not have the iframe of `elementIframeUrl`, the SDK writes one console warning
+  after about 20 seconds, instead of an info line for each try. It still looks for the iframe until
+  it is there.
 - A second `login()` while the page is connected still resolves `true` without a request. It now
   writes a console warning, once per page, instead of an info line for each call.
 - The build is ES2020 code that also uses `String.prototype.replaceAll`. The build of 0.7.0 was
@@ -44,6 +60,8 @@ This log covers the [GitHub releases](https://github.com/permitio/permit-js/rele
 
 - `approve()` settles within 10 seconds, also when the body of the answer stalls.
 - `permitApiUrl` can end with a `/`.
+- An Element that loads slowly gets its token: the SDK sends it for up to 30 seconds after it has
+  found the iframe, instead of 8 seconds.
 - The `tenant` of a cookie login reaches the login route when `loginUrl` has a `#` part too.
 - `logout()` removes its hidden iframe after 10 seconds at the latest. A logout request that is
   still open then is cancelled. Before, the iframe could stay in the page.

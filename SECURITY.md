@@ -18,7 +18,12 @@ you. Please keep the details private until that date.
 
 ## Supported versions
 
-Fixes target the latest stable minor version on
+| Version | Supported |
+| --- | --- |
+| 0.8.x | Yes |
+| < 0.8 | No |
+
+Fixes go to a new version of the supported line on
 [npm](https://www.npmjs.com/package/@permitio/permit-js). If you use an older version, name it in
 your report and say whether the issue is still there in the latest version.
 

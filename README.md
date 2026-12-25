@@ -10,6 +10,9 @@ runs in the browser and includes TypeScript declarations.
 npm install @permitio/permit-js
 ```
 
+If several bundles on one page contain this SDK, give all of them the same version. Bundles with
+different versions don't share a login.
+
 ## Which package do I need?
 
 | Package | Use it to | Runs in |
@@ -81,6 +84,10 @@ await permit.elements.logout();
 a page, so expect the 10 seconds. A `login()` that you call in the meantime waits for them too.
 Also end your application's own session when the user signs out.
 
+After a `supportsPrivateBrowser` login, `logout()` stops sending the token to every Element and
+resolves `false`. It does not end the session at Permit: an Element that already has its token can
+use it for up to 24 hours, so remove the Element from the page too.
+
 ## Choose a login method
 
 | `LoginMethod` | When to use it | Inputs |
@@ -98,7 +105,12 @@ Also end your application's own session when the user signs out.
 - For `supportsPrivateBrowser`, use the [private browsing setup][login]. Include
   `elementsToken=true` in the iframe URL, mount the iframe and pass its exact `src` as
   `elementIframeUrl`. The login promise resolves when the backend returns the Element token.
-  The SDK then forwards the token to the iframe.
+  The SDK then forwards the token to the iframe. You can mount the iframe later too: the SDK looks
+  for it until it is there, and then sends the token for up to 30 seconds.
+- With `supportsPrivateBrowser`, call `login()` once for each Element. The next `login()` with the
+  same `elementIframeUrl` replaces a token that is still on its way, and a `login()` for another
+  Element does not. So call `logout()` before another user or tenant logs in: it ends all of them.
+- `loginUrl` and `elementIframeUrl` are http or https URLs, or paths on your page's origin.
 - For a self-hosted deployment, set `permitApiUrl` to the deployment's API URL so the SDK
   can recognize its embed origin.
 
