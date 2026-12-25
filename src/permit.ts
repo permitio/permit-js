@@ -1,6 +1,14 @@
+import manifest from '#package.json' with { type: 'json' };
 import { ApproveError, PermitElements } from '#src/elements';
 import { Proxy } from '#src/proxy';
 import { LoginMethod, type Permit } from '#src/types';
+
+// Where an instance holds the version of the package that made it.
+const VERSION = Symbol.for('@permitio/permit-js/version');
+
+interface Page {
+  _permit?: Permit & { [VERSION]?: string };
+}
 
 function createPermit(): Permit {
   const permit: Pick<Permit, 'elements' | 'proxy'> = {
@@ -16,10 +24,19 @@ function createPermit(): Permit {
     default: { get: () => permit },
     LoginMethod: { get: () => LoginMethod },
     ApproveError: { get: () => ApproveError },
+    [VERSION]: { value: manifest.version },
   }) as Permit;
 }
 
-// Share login state across bundles in the same page. SSR has no browser session.
-const page = globalThis.window as (Window & { _permit?: Permit }) | undefined;
-export const permit: Permit =
-  page === undefined ? createPermit() : (page._permit ??= createPermit());
+// Share login state across bundles in the same page that have the same version. An instance of
+// another version runs that version's code, so this copy makes its own.
+function sharedPermit(page: Page): Permit {
+  if (page._permit?.[VERSION] === manifest.version) {
+    return page._permit;
+  }
+  return (page._permit = createPermit());
+}
+
+// SSR has no browser session.
+const page = globalThis.window as Page | undefined;
+export const permit: Permit = page === undefined ? createPermit() : sharedPermit(page);
