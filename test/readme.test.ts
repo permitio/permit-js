@@ -28,7 +28,8 @@ declare function $props<T>(): T;
 /** The code of a sample, with the expression that a Svelte template attaches. */
 function codeOf(language: string, text: string): string {
   if (language !== 'vue' && language !== 'svelte') return text;
-  const script = /<script[^>]*>(.*)<\/script>/su.exec(text)?.[1] ?? '';
+  const [, afterTag = ''] = text.split(' lang="ts">');
+  const [script = ''] = afterTag.split('</script>');
   const attached = /\{@attach (.*)\}>/u.exec(text)?.[1];
   return attached === undefined
     ? script
