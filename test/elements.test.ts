@@ -69,6 +69,7 @@ beforeEach(() => {
       listeners.delete(listener),
   };
   (globalThis as any).document = {
+    baseURI: PAGE,
     getElementById: () => null,
     querySelectorAll: () => appended,
     createElement: makeElement,
@@ -1401,6 +1402,126 @@ test('sendTokenToIframe stops listening once it gives up', () => {
   vi.advanceTimersByTime(400 * 21);
 
   expect(listeners.size).toBe(0);
+});
+
+// oxlint-disable-next-line no-script-url -- The SDK has to refuse it.
+const NOT_HTTP = ['javascript:void 0', ' java\nscript:void 0', 'data:text/html,', 'https://'];
+
+test.each(NOT_HTTP)('login refuses the loginUrl %j before a request', async (loginUrl) => {
+  const fetchMock = refuseRequests();
+  for (const loginMethod of [
+    LoginMethod.cookie,
+    LoginMethod.bearer,
+    LoginMethod.header,
+    LoginMethod.supportsPrivateBrowser,
+  ]) {
+    const options = { token: 't', headers: {}, tenant: 'acme', elementIframeUrl: '/element' };
+    await expect(new PermitElements().login({ ...options, loginMethod, loginUrl })).rejects.toThrow(
+      'login: loginUrl must be an http(s) URL',
+    );
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(appended).toEqual([]);
+});
+
+test.each(NOT_HTTP)('login refuses the answered address %j', async (address) => {
+  answerRequests({ url: address, redirect_url: address });
+  const elements = new PermitElements();
+  await expect(
+    elements.login({ loginMethod: LoginMethod.bearer, loginUrl: `${PAGE}login`, token: 't' }),
+  ).rejects.toThrow("login: the address in the login route's answer must be an http(s) URL");
+  await expect(
+    elements.login({
+      loginMethod: LoginMethod.frontendOnly,
+      userJwt: 'jwt',
+      tenant: 'acme',
+      envId: ENV_ID,
+    }),
+  ).rejects.toThrow("login: the address in Permit's answer must be an http(s) URL");
+  expect(appended).toEqual([]);
+  expect(elements.isConnected).toBe(false);
+});
+
+test('a frontendOnly login ignores its loginUrl, whatever it is', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  answerRequests({ redirect_url: `https://${ENV_ID}.embed.api.permit.io/login` });
+  const login = new PermitElements().login({
+    loginMethod: LoginMethod.frontendOnly,
+    loginUrl: 'data:text/html,',
+    userJwt: 'jwt',
+    tenant: 'acme',
+    envId: ENV_ID,
+  });
+  await flush();
+  post({
+    origin: `https://${ENV_ID}.embed.api.permit.io`,
+    source: appended[0].contentWindow,
+    data: { success: true },
+  });
+  await expect(login).resolves.toBe(true);
+});
+
+// A click handler gets an event, for one.
+const NOT_ADDRESSES: any[] = [{ type: 'click' }, { success: true }, true, 1, () => ''];
+
+test.each([...NOT_HTTP, ...NOT_ADDRESSES])(
+  'logout refuses %o and keeps the session',
+  async (url) => {
+    const elements = new PermitElements();
+    const { login, iframe } = startLogin(elements);
+    post({
+      origin: `https://${ENV_ID}.embed.api.permit.io`,
+      source: iframe.contentWindow,
+      data: { success: true },
+    });
+    await login;
+
+    await expect(elements.logout(url)).rejects.toThrow('logout: logoutUrl must be an http(s) URL');
+    expect(appended).toEqual([]);
+    const logout = elements.logout();
+    expect(appended[0].src).toBe(`https://${ENV_ID}.embed.api.permit.io/v2/auth/logout`);
+    appended[0].loaded();
+    await expect(logout).resolves.toBe(true);
+  },
+);
+
+test('logout takes a URL object', async () => {
+  const url: any = new URL('https://app.example.com/logout?a=~*');
+  const logout = new PermitElements().logout(url);
+  expect(String(appended[0].src)).toBe('https://app.example.com/logout?a=~*');
+  appended[0].loaded();
+  await expect(logout).resolves.toBe(true);
+});
+
+test.each([undefined, null, ''])('logout(%o) ends the session of the login', async (url: any) => {
+  const elements = new PermitElements();
+  const { login, iframe } = startLogin(elements);
+  post({
+    origin: `https://${ENV_ID}.embed.api.permit.io`,
+    source: iframe.contentWindow,
+    data: { success: true },
+  });
+  await login;
+  const logout = elements.logout(url);
+  expect(appended[0].src).toBe(`https://${ENV_ID}.embed.api.permit.io/v2/auth/logout`);
+  appended[0].loaded();
+  await expect(logout).resolves.toBe(true);
+});
+
+test('addresses can be paths on the page’s origin, and stay as they were given', async () => {
+  const elements = new PermitElements();
+  const login = elements.login({ loginMethod: LoginMethod.cookie, loginUrl: '/login?a=~*' });
+  expect(appended[0].src).toBe('/login?a=~*');
+  post({
+    origin: 'https://embed.permit.io',
+    source: appended[0].contentWindow,
+    data: { success: true },
+  });
+  await expect(login).resolves.toBe(true);
+  const logout = elements.logout('/logout');
+  expect(appended[0].src).toBe('/logout');
+  appended[0].loaded();
+  await expect(logout).resolves.toBe(true);
 });
 
 test('cookie login with an empty tenant keeps the existing URL', async () => {

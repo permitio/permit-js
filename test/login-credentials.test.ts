@@ -29,10 +29,12 @@ const invite = { inviteCode: 'invite', email: 'example@example.com', envId, toke
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('document', { baseURI: 'https://app.example.com/' });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

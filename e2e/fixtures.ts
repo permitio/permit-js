@@ -157,7 +157,7 @@ type Outcome = { value: unknown } | { rejected: unknown };
 export function call(
   page: Page,
   name: keyof typeof sdk.elements,
-  options?: LoginInterface | ApproveInterface,
+  options?: LoginInterface | ApproveInterface | string,
 ): Promise<Outcome> {
   return page.evaluate(
     async ([method, argument]) => {
@@ -176,6 +176,10 @@ export function call(
     [name, options] as const,
   );
 }
+
+/** Addresses that are not an http or https URL. */
+// oxlint-disable-next-line no-script-url -- The SDK has to refuse it.
+export const notHttp = ['javascript:void 0', 'data:text/html,', 'about:blank', 'https://'];
 
 type Options = Omit<LoginInterface, 'loginMethod'>;
 

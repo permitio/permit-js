@@ -1,6 +1,15 @@
 import { expect } from '@playwright/test';
 
-import { addFrame, expectNothingSent, login, logins, logout, received, test } from '#e2e/fixtures';
+import {
+  addFrame,
+  expectNothingSent,
+  login,
+  logins,
+  logout,
+  notHttp,
+  received,
+  test,
+} from '#e2e/fixtures';
 import {
   API,
   APP,
@@ -19,6 +28,10 @@ import {
 } from '#e2e/stand-in';
 
 const expired = json({ detail: 'Invalid authorization token.' }, 401);
+
+function refused(name: string): object {
+  return { rejected: { name: 'Error', message: `login: ${name} must be an http(s) URL` } };
+}
 
 test.beforeEach(({ page }) => page.goto(APP));
 
@@ -198,6 +211,45 @@ test('the tenant joins the query of loginUrl, and the rest stays as it is', asyn
   const options = { ...logins.cookie(), loginUrl: '/login?next=a%20b~*&embed#top' };
   expect(await login(page, 'cookie', options)).toEqual({ value: true });
   expect(standIn.received[0]?.url.search).toBe('?next=a%20b~*&embed&tenant=east');
+});
+
+for (const address of notHttp) {
+  test(`login refuses the address ${address}`, async ({ page, standIn }) => {
+    for (const method of ['cookie', 'bearer', 'header', 'supportsPrivateBrowser'] as const) {
+      const options = { ...logins.cookie(), token: '', headers: {}, elementIframeUrl: '/element' };
+      expect(await login(page, method, { ...options, loginUrl: address })).toEqual(
+        refused('loginUrl'),
+      );
+    }
+    const options = { loginUrl: '/element-token', tenant: 'east', elementIframeUrl: address };
+    expect(await login(page, 'supportsPrivateBrowser', options)).toEqual(
+      refused('elementIframeUrl'),
+    );
+
+    // The address that a login route answers with has the same rule.
+    standIn.once(`POST ${APP}/login`, json({ url: address }));
+    expect(await login(page, 'bearer', logins.bearer(standIn))).toEqual(
+      refused("the address in the login route's answer"),
+    );
+    standIn.once(`POST ${FRONTEND_LOGIN}`, json({ error: null, redirect_url: address }));
+    expect(await login(page, 'frontendOnly', logins.frontendOnly(standIn))).toEqual(
+      refused("the address in Permit's answer"),
+    );
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
+    // The logins with a refused option sent nothing.
+    expect(standIn.requests).toEqual([
+      `POST ${APP}/login`,
+      `POST ${FRONTEND_LOGIN}`,
+      `GET ${APP}/login`,
+      `GET ${LOGIN_PAGE}`,
+    ]);
+  });
+}
+
+test('a login route can answer with a path on the page’s origin', async ({ page, standIn }) => {
+  standIn.once(`POST ${APP}/login`, json({ url: '/login?tenant=east' }));
+  expect(await login(page, 'bearer', logins.bearer(standIn))).toEqual({ value: true });
 });
 
 test('a slash at the end of permitApiUrl is dropped', async ({ page, standIn }) => {

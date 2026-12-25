@@ -44,6 +44,26 @@ function apiUrl(permitApiUrl: string): URL | undefined {
   }
 }
 
+/**
+ * `address` as this page resolves it; throws unless that is an http(s) URL. Another object than a
+ * URL is refused too: it would become a path, e.g. the event when logout() is a click handler.
+ */
+function pageUrl(address: unknown, name: string): URL {
+  const { baseURI } = document;
+  let url: URL | undefined;
+  if (typeof address === 'string' || address instanceof URL) {
+    try {
+      url = new URL(address, baseURI);
+    } catch {
+      // Not a URL: refused below.
+    }
+  }
+  if (url?.protocol !== 'https:' && url?.protocol !== 'http:') {
+    throw new Error(`${name} must be an http(s) URL`);
+  }
+  return url;
+}
+
 /** A `trustedOrigins` entry as `event.origin` spells it; throws unless it is an http(s) URL. */
 function trustedOrigin(entry: string): string {
   const url = apiUrl(entry);
@@ -456,22 +476,26 @@ export class PermitElements {
         ...options,
         loginUrl: `${permitApiUrl}/v2/auth/${environment}/elements_fe_login_as`,
       });
+      pageUrl(iframeUrl, "login: the address in Permit's answer");
     } else {
       if (!loginUrl) {
         throw new Error('When using bearer, header or cookie login, loginUrl must be defined');
       }
+      pageUrl(loginUrl, 'login: loginUrl');
       if (loginMethod === LoginMethod.supportsPrivateBrowser) {
         if (!elementIframeUrl) {
           throw new Error(
             'When using supportsPrivateBrowser login, elementIframeUrl must be defined',
           );
         }
+        pageUrl(elementIframeUrl, 'login: elementIframeUrl');
         const iframeToken = await this.loginWithAjax({ ...options, loginUrl });
         sendTokenToIframe(iframeToken, elementIframeUrl);
         return true;
       }
       if (loginMethod === LoginMethod.bearer || loginMethod === LoginMethod.header) {
         iframeUrl = await this.loginWithAjax({ ...options, loginUrl });
+        pageUrl(iframeUrl, "login: the address in the login route's answer");
       } else {
         // As in earlier versions, a method that LoginMethod doesn't have is a cookie login without a
         // tenant.
@@ -636,7 +660,9 @@ export class PermitElements {
   private endSession = async (logoutCustomUrl?: string): Promise<boolean> => {
     this.isConnected = false;
     let logoutUrl = logoutCustomUrl;
-    if (!logoutUrl) {
+    if (logoutUrl) {
+      pageUrl(logoutUrl, 'logout: logoutUrl');
+    } else {
       // The session lives on the origin that answered its login; a session set some other
       // way (no login answer seen) is on the environment's embed origin.
       const embedOrigin =
