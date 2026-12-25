@@ -58,6 +58,12 @@ This log covers the [GitHub releases](https://github.com/permitio/permit-js/rele
 - `user_key_claim` in `approve()`
 - `attributes` in `approve()`, deprecated since 0.7.0
 
+1.0 replaces these too. Only the types mark them, because their replacements come with 1.0.
+
+- `elementIframeUrl` in `login()`
+- `trustedOrigins` in `login()`
+- the address in `logout(logoutUrl)`
+
 Thanks to [@obsd](https://github.com/obsd) for
 [#12](https://github.com/permitio/permit-js/pull/12) and
 [#21](https://github.com/permitio/permit-js/pull/21).

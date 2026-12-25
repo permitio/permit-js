@@ -150,6 +150,14 @@ Each of these writes one console warning per page when you use it.
 | `user_key_claim` in `approve()` | Delete the option, for the same reason. |
 | `attributes` in `approve()` | Delete the option. It is not applied. Set user attributes from your backend. |
 
+Keep using these three in 0.8. TypeScript marks them as deprecated, and the console stays quiet.
+
+| Name | What 1.0 has instead |
+| --- | --- |
+| `elementIframeUrl` in `login()` | `mount()`, which shows an Element. |
+| `trustedOrigins` in `login()` | `embedUrl`, the address where the deployment serves the Elements. |
+| `logout(logoutUrl)` | `logout({ envId })`, with the environment's ID. |
+
 ## Develop locally
 
 Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`.

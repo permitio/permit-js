@@ -17,6 +17,9 @@ const invite: ApproveOptions = {
   token: 't',
   envId: 'id',
 };
+const logoutUrl: string | undefined = options.loginUrl;
+const loggedOut: Promise<boolean> = permit.elements.logout();
+const loggedOutThere: Promise<boolean> = permit.elements.logout(logoutUrl);
 const status: number | undefined = new ApproveError().status;
 const respelled: Promise<boolean> = permit.default.elements.login({
   loginMethod: permit.LoginMethod.cookie,
@@ -27,6 +30,8 @@ const client: PermitProxy = permit.proxy.getProxy({ proxyId: 'example', token: '
 void loggedIn;
 void sameOptions;
 void invite;
+void loggedOut;
+void loggedOutThere;
 void status;
 void respelled;
 void respelledStatus;

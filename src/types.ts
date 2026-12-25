@@ -35,8 +35,15 @@ export interface LoginInterface {
    * More origins a login error answer is accepted from, e.g. the origin of a self-hosted
    * deployment's login error page. Each entry must be an http(s) URL; only its origin is
    * compared. A success answer is never taken from them.
+   *
+   * @deprecated Keep it until you upgrade to 1.0, which takes the deployment's `embedUrl` instead.
    */
   trustedOrigins?: readonly string[];
+  /**
+   * The exact `src` of the element's iframe. For supportsPrivateBrowser.
+   *
+   * @deprecated Keep it until you upgrade to 1.0, which shows an element with `mount()` instead.
+   */
   elementIframeUrl?: string;
 }
 
@@ -100,12 +107,22 @@ export interface Elements {
    * reason.
    */
   approve: (options: ApproveInterface) => Promise<any>;
-  /**
-   * Runs after any login() or logout() still running. Resolves true once the logout URL
-   * (logoutUrl, or that of the session this page logged in) has loaded or after 10 seconds,
-   * or false when no session is known here to end. Rejects if its iframe can't be added.
-   */
-  logout: (logoutUrl?: string) => Promise<boolean>;
+  logout: {
+    /**
+     * Runs after any login() or logout() still running. Resolves true once the logout URL of the
+     * session this page logged in has loaded or after 10 seconds, or false when no session is
+     * known here to end. Rejects if its iframe can't be added.
+     */
+    (): Promise<boolean>;
+    /**
+     * As without an argument, but loads `logoutUrl`.
+     *
+     * @deprecated Keep it until you upgrade to 1.0, which takes the environment's id instead:
+     * `logout({ envId })`.
+     */
+    // oxlint-disable-next-line typescript/unified-signatures -- Only this form is deprecated.
+    (logoutUrl?: string): Promise<boolean>;
+  };
 }
 
 export interface Proxy {
