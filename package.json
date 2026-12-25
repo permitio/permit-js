@@ -1,7 +1,7 @@
 {
   "name": "@permitio/permit-js",
-  "version": "0.5.4",
-  "description": "Browser SDK for Permit Elements and the Permit API proxy",
+  "version": "0.8.0",
+  "description": "Browser SDK for Permit Elements",
   "keywords": [
     "authorization",
     "elements",
@@ -26,6 +26,7 @@
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "imports": {
+    "#package.json": "./package.json",
     "#src/*": "./src/*.ts",
     "#scripts/*.mjs": "./.github/scripts/*.mjs"
   },
@@ -47,19 +48,17 @@
   },
   "scripts": {
     "build": "tsdown --fail-on-warn",
-    "lint": "oxlint --deny-warnings src test vitest.config.ts",
-    "format": "oxfmt --write src test *.ts *.json .ox*.json pnpm-workspace.yaml",
-    "format:check": "oxfmt --check src test *.ts *.json .ox*.json pnpm-workspace.yaml",
-    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src test e2e vitest.config.ts",
+    "format": "oxfmt --write src test e2e *.ts *.json .ox*.json pnpm-workspace.yaml",
+    "format:check": "oxfmt --check src test e2e *.ts *.json .ox*.json pnpm-workspace.yaml",
+    "typecheck": "tsc --noEmit && tsc -p e2e",
     "test": "vitest run --coverage",
-    "test:consumer": "node test/consumer.mjs"
-  },
-  "dependencies": {
-    "axios": "1.22.0",
-    "ky": "2.3.0"
+    "test:consumer": "node test/consumer.mjs",
+    "test:e2e": "playwright test --config e2e"
   },
   "devDependencies": {
     "@j178/prek": "0.6.1",
+    "@playwright/test": "1.66.0",
     "@types/node": "22.20.8",
     "@vitest/coverage-v8": "5.1.2",
     "oxfmt": "0.83.0",
@@ -81,9 +80,6 @@
     ],
     "platform": "neutral",
     "target": "es2020"
-  },
-  "engines": {
-    "node": "^22.18.0 || ^24.11.0 || >=26.0.0"
   },
   "packageManager": "pnpm@12.29.0"
 }

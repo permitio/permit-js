@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { parse } from 'yaml';
+
+import { parseVersion } from '#scripts/npm-dist-tag.mjs';
 
 const directory = '.github/workflows';
 const workflows = Object.fromEntries(
@@ -63,22 +66,85 @@ test('the checks that run on a release also run on every PR', () => {
     assert.ok(audit >= 0 && install > audit);
     assert.ok(commands.includes('bash .github/scripts/check-sdk.sh'));
     assert.ok(commands.some((run) => run.includes('prek run --all-files')));
+    assert.ok(commands.some((run) => run.startsWith('node --test .github/scripts/*.test.mjs ')));
+  }
+});
+
+test('the required check runs the browser tests on the built package', () => {
+  const commands = ci.jobs.browsers.steps.map((step) => step.run).filter(Boolean);
+  const build = commands.indexOf('pnpm run build');
+  assert.ok(build >= 0 && commands.indexOf('pnpm run test:e2e') > build);
+  assert.ok(gate.needs.includes('browsers'));
+});
+
+test('no check before a merge or a publish can be left out or fail unseen', () => {
+  const checks = [...gate.needs.map((name) => ci.jobs[name]), release.jobs.candidate];
+  for (const job of [...checks, gate, release.jobs.publish_js_sdk]) {
+    for (const part of [job, ...job.steps]) assert.equal(part['continue-on-error'], undefined);
+    for (const step of job.steps) {
+      assert.ok([undefined, "startsWith(matrix.node, '24.')"].includes(step.if), step.name);
+    }
+  }
+});
+
+const digestStep = release.jobs.publish_js_sdk.steps.find(
+  ({ name }) => name === 'Require the tested archive and its dependency inventory',
+);
+
+test('only the archive and the inventory that were tested are published', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'digest-'));
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+  const check = (env) =>
+    spawnSync('bash', ['-euo', 'pipefail', '-c', digestStep.run], {
+      cwd,
+      env: { PATH: process.env.PATH, ...env },
+    }).status;
+  const [archive, sbom, other] = ['archive', 'sbom', 'other'].map(sha256);
+  try {
+    writeFileSync(join(cwd, 'permit-js.tgz'), 'archive');
+    writeFileSync(join(cwd, 'sbom.json'), 'sbom');
+    assert.equal(check({ ARCHIVE: archive, SBOM: sbom }), 0);
+    // GitHub gives an output that is missing as an empty text.
+    for (const digest of [other, '', archive.slice(1)]) {
+      assert.notEqual(check({ ARCHIVE: digest, SBOM: sbom }), 0, `archive ${digest}`);
+      assert.notEqual(check({ ARCHIVE: archive, SBOM: digest }), 0, `inventory ${digest}`);
+    }
+    assert.notEqual(check({ ARCHIVE: '', SBOM: '' }), 0);
+    rmSync(join(cwd, 'permit-js.tgz'));
+    assert.notEqual(check({ ARCHIVE: archive, SBOM: sbom }), 0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
 
 test('OIDC is confined to publishing a checked artifact after release approval', () => {
-  assert.deepEqual(release.on, { release: { types: ['published'] } });
-  assert.equal(release.jobs.candidate.environment, 'release');
+  assert.deepEqual(release.on, { release: { types: ['published'] }, workflow_dispatch: {} });
   const publish = release.jobs.publish_js_sdk;
+  assert.equal(publish.environment, 'release');
   assert.equal(publish.needs, 'candidate');
   assert.equal(publish.env.NODE_AUTH_TOKEN, '');
-  assert.equal(publish.permissions['id-token'], 'write');
+  assert.deepEqual(publish.permissions, {
+    contents: 'read',
+    'id-token': 'write',
+    attestations: 'write',
+    'artifact-metadata': 'write',
+  });
   const steps = publish.steps;
   const download = steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
-  const digest = steps.findIndex((step) => step.run?.includes('sha256sum --check'));
+  const digest = steps.indexOf(digestStep);
   const upload = steps.findIndex((step) => step.run === 'node .github/scripts/npm-release.mjs');
   assert.ok(download >= 0 && digest > download && upload > digest);
   assert.ok(steps[upload]['timeout-minutes'] >= 30);
+  const attest = steps.filter((step) => step.uses?.startsWith('actions/attest@'));
+  assert.deepEqual(
+    attest.map((step) => step.with),
+    [
+      { 'subject-path': 'permit-js.tgz' },
+      { 'subject-path': 'permit-js.tgz', 'sbom-path': 'sbom.json' },
+    ],
+  );
+  assert.ok(attest.every((step) => steps.indexOf(step) > digest && steps.indexOf(step) < upload));
+  assert.match(steps.at(-1).run, /^gh attestation verify permit-js\.tgz /u);
   for (const workflow of Object.values(workflows)) {
     assert.ok(['read', undefined].includes(workflow.permissions?.contents));
     assert.equal(workflow.permissions?.['id-token'], undefined);
@@ -98,17 +164,83 @@ test('OIDC is confined to publishing a checked artifact after release approval',
   }
 });
 
-test('invalid release tags and prereleases fail before building the package', () => {
-  for (const [tag, prerelease] of [
-    ['v1.0.0', 'false'],
-    ['1.2.3', 'true'],
-    ['1.1', 'false'],
-  ]) {
-    const run = spawnSync('bash', ['.github/scripts/check-sdk.sh'], {
-      env: { GITHUB_EVENT_NAME: 'release', RELEASE_TAG: tag, PRERELEASE: prerelease },
+test('a manual run builds the package and stops before publishing', () => {
+  const { candidate, publish_js_sdk: publish, notify } = release.jobs;
+  assert.equal(candidate.if, "github.repository == 'permitio/permit-js'");
+  assert.equal(candidate.environment, undefined);
+  assert.deepEqual(candidate.permissions, { actions: 'read', contents: 'read' });
+  assert.doesNotMatch(JSON.stringify(candidate), /secrets\./u);
+  assert.equal(publish.if, "github.event_name == 'release'");
+  assert.equal(condition(notify), "always() && github.event_name == 'release'");
+  // GitHub cancels the run that waits in a group when another one arrives. The releases share one
+  // group, so that two of them never compare and move the npm tags at the same time.
+  assert.deepEqual(release.concurrency, {
+    group: '${{ github.workflow }}-${{ github.event_name }}',
+    'cancel-in-progress': false,
+  });
+});
+
+test('a package is built only from a commit on main whose CI run passed', () => {
+  const { steps } = release.jobs.candidate;
+  const { run } = steps.find(
+    ({ name }) => name === 'Require a successful main CI run for this commit',
+  );
+  const cwd = mkdtempSync(join(tmpdir(), 'main-ci-'));
+  const env = {
+    PATH: `${cwd}:${process.env.PATH}`,
+    GITHUB_REPOSITORY: 'permitio/permit-js',
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+  };
+  const git = (...args) =>
+    execFileSync('git', args, { cwd, env, input: '', encoding: 'utf8' }).trim();
+  const check = (commit, answer, status = 0) => {
+    const gh = `#!/usr/bin/env bash
+printf '%s' "$2" >asked
+printf '%s' '${JSON.stringify(answer)}'
+exit ${status}
+`;
+    writeFileSync(join(cwd, 'gh'), gh, { mode: 0o755 });
+    return spawnSync('bash', ['-euo', 'pipefail', '-c', run], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...env, GITHUB_SHA: commit },
     });
-    assert.equal(run.status, 1);
-    assert.match(run.stderr.toString(), /Only stable/u);
+  };
+  const passed = { workflow_runs: [{ conclusion: 'success' }] };
+  try {
+    git('init', '--quiet');
+    const tree = git('mktree');
+    const main = git('commit-tree', tree, '-m', 'main');
+    const branch = git('commit-tree', tree, '-p', main, '-m', 'branch');
+    git('update-ref', 'refs/remotes/origin/main', main);
+
+    const released = check(main, passed);
+    assert.equal(released.status, 0, released.stderr);
+    const asked = new URL(readFileSync(join(cwd, 'asked'), 'utf8'), 'https://api.github.com');
+    assert.equal(asked.pathname, '/repos/permitio/permit-js/actions/workflows/ci.yml/runs');
+    const { event, branch: ref, head_sha: commit } = Object.fromEntries(asked.searchParams);
+    assert.deepEqual([event, ref, commit], ['push', 'main', main]);
+
+    const unmerged = check(branch, passed);
+    assert.equal(unmerged.status, 1);
+    assert.match(unmerged.stderr, /not on main/u);
+    for (const [answer, status] of [
+      [{ workflow_runs: [] }],
+      [{ workflow_runs: [{ conclusion: null }] }],
+      [{ workflow_runs: [{ conclusion: 'failure' }] }],
+      [{ workflow_runs: [{ conclusion: 'cancelled' }] }],
+      [{}],
+      [passed, 1],
+    ]) {
+      const refused = check(main, answer, status);
+      assert.equal(refused.status, 1, JSON.stringify(answer));
+      assert.match(refused.stderr, /CI has not passed/u);
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
 
@@ -168,7 +300,9 @@ for (const { file, id, message, webhook, job, post, last } of messages) {
     assert.deepEqual(named, message === 'checks' ? [] : job.needs);
     const steps = new Set(job.steps.map((step) => step.id));
     for (const { step } of jobs) assert.ok(!step || steps.has(step), step);
-    const names = post.with.config.matchAll(/\{needs\.(?<need>[\w-]+)\.outputs\.(?<name>\w+)\}/gu);
+    const names = post.with.config.matchAll(
+      /\{needs\.(?<need>[\w-]+)\.outputs\.(?<name>[\w-]+)\}/gu,
+    );
     for (const { groups } of names) {
       assert.ok(groups.name in workflows[file].jobs[groups.need].outputs, groups.name);
     }
@@ -185,6 +319,30 @@ for (const { file, id, message, webhook, job, post, last } of messages) {
     }
   });
 }
+
+test('the release message takes the same tags as the scripts and the npm tag they chose', () => {
+  const { publish_js_sdk: publish, notify } = release.jobs;
+  const config = JSON.parse(notify.steps.find(({ id }) => id === 'post').with.config);
+  const pattern = new RegExp(`^(?:${config['tag-pattern']})$`, 'u');
+  for (const tag of ['0.8.0', '10.20.30', '0.8.0-rc.0', '0.8.0-rc.12']) {
+    assert.match(tag, pattern);
+    parseVersion(tag);
+  }
+  for (const tag of ['v0.8.0', '0.8', '00.8.0', '0.8.0-rc', '0.8.0-rc.01', '0.8.0-beta.1']) {
+    assert.doesNotMatch(tag, pattern);
+    assert.throws(() => parseVersion(tag));
+  }
+  assert.equal(config['npm-tag'], '{needs.publish_js_sdk.outputs.npm-tag}');
+  assert.deepEqual(publish.outputs, { 'npm-tag': expression('steps.publish.outputs.npm-tag') });
+  const { run, env } = publish.steps.find(({ id }) => id === 'publish');
+  assert.equal(run, 'node .github/scripts/npm-release.mjs');
+  const tag = expression('github.event.release.tag_name');
+  assert.deepEqual(env, { RELEASE_TAG: tag });
+  assert.deepEqual(release.jobs.candidate.steps.find(({ id }) => id === 'pack').env, {
+    RELEASE_TAG: tag,
+    PRERELEASE: expression('github.event.release.prerelease'),
+  });
+});
 
 test('the weekly message reads the report that the audit job saves', () => {
   const { audit, notify } = workflows['security.yml'].jobs;

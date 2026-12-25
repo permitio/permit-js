@@ -1,25 +1,27 @@
-import ky from 'ky';
+import { postJson, REQUEST_MS, RequestTimeoutError } from '#src/post-json';
 import { type ApproveInterface, type LoginInterface, LoginMethod } from '#src/types';
-import { sendTokenToIframe } from '#src/send-token';
+import { ElementTokens } from '#src/send-token';
+import { warnOnce } from '#src/warn-once';
 
 // The embed origins Permit SaaS serves Elements from.
 // oxlint-disable-next-line typescript/no-inferrable-types -- Required for isolated declarations.
 export const PERMIT_URL: RegExp = /^https:\/\/([a-z0-9]{32}\.)?embed(\.api)?(\.stg)?\.permit\.io$/u;
 const PERMIT_API_URL = 'https://api.permit.io';
 const PERMIT_STG_API_URL = 'https://api.stg.permit.io';
-// How long the login iframe lives; no answer can arrive once it is removed.
-const IFRAME_LIFETIME_MS = 3000;
-// How long logout() waits for its request before resolving. Its iframe stays until it has
-// loaded, so a slow request still completes.
+// How long the login iframe may take to answer: every redirect and the login page are in it.
+const LOGIN_FRAME_MS = 10_000;
+// How long it may still take once a page has loaded in it. Permit's login page answers while it
+// loads, so without an answer it was another page, which may still lead to the login page.
+const AFTER_LOAD_MS = 3000;
+// How long logout() waits for its iframe before it resolves.
 const LOGOUT_WAIT_MS = 10_000;
-// How long a login request may take, its response body included.
-const LOGIN_REQUEST_MS = 10_000;
-// ky stops timing a request once its headers arrive, so a failed approve's body read is bounded
-// here. A body still unread then is cancelled: the request is aborted, closing its connection.
+// How long the body of an error answer may take: the call has already failed, so it does not
+// wait out the request's own limit. A body still unread then is cancelled: the request is
+// aborted, closing its connection.
 const ERROR_BODY_READ_MS = 2000;
+// How much of Permit's reason the error of a refused login shows.
+const LOGIN_REASON_LENGTH = 300;
 const ENV_ID = /^[0-9a-f]{32}$/u;
-const ENV_KEY = /^[A-Za-z0-9_-]+$/u;
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
 /** An environment id as the embed host spells it (32 hex digits), or undefined. */
 function envIdHex(envId: unknown): string | undefined {
@@ -42,6 +44,26 @@ function apiUrl(permitApiUrl: string): URL | undefined {
   }
 }
 
+/**
+ * `address` as this page resolves it; throws unless that is an http(s) URL. Another object than a
+ * URL is refused too: it would become a path, e.g. the event when logout() is a click handler.
+ */
+function pageUrl(address: unknown, name: string): URL {
+  const { baseURI } = document;
+  let url: URL | undefined;
+  if (typeof address === 'string' || address instanceof URL) {
+    try {
+      url = new URL(address, baseURI);
+    } catch {
+      // Not a URL: refused below.
+    }
+  }
+  if (url?.protocol !== 'https:' && url?.protocol !== 'http:') {
+    throw new Error(`${name} must be an http(s) URL`);
+  }
+  return url;
+}
+
 /** A `trustedOrigins` entry as `event.origin` spells it; throws unless it is an http(s) URL. */
 function trustedOrigin(entry: string): string {
   const url = apiUrl(entry);
@@ -57,7 +79,7 @@ function trustedOrigin(entry: string): string {
  * resolves against the page; otherwise undefined. It names no deployment, so login success
  * answers are then taken from Permit SaaS origins only. The URL checked is the one
  * requested, since a path such as `//` followed by `/v2/auth/...` would leave the page's
- * origin.
+ * origin, and one with a query or fragment would take `/v2/auth/...` into it.
  */
 function pagePath(permitApiUrl: string): string | undefined {
   if (typeof permitApiUrl !== 'string' || !permitApiUrl.startsWith('/')) {
@@ -65,12 +87,44 @@ function pagePath(permitApiUrl: string): string | undefined {
   }
   const path = permitApiUrl.endsWith('/') ? permitApiUrl.slice(0, -1) : permitApiUrl;
   // Against two bases, since a value that names a host could match one of them.
-  const keepsOrigin = (base: string) => new URL(`${path}/v2/auth/`, base).origin === base;
+  const staysOn = (base: string) => {
+    const { origin, search, hash } = new URL(`${path}/v2/auth/`, base);
+    return origin === base && search === '' && hash === '';
+  };
   try {
-    return keepsOrigin('https://a.invalid') && keepsOrigin('https://b.invalid') ? path : undefined;
+    return staysOn('https://a.invalid') && staysOn('https://b.invalid') ? path : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What the path of a login's request to `permitApiUrl` is added to: the URL, or the path on the
+ * page's origin, without one trailing `/`. Undefined when it is neither, or has a query or
+ * fragment.
+ */
+function apiBase(permitApiUrl: string): string | undefined {
+  const path = pagePath(permitApiUrl);
+  if (path !== undefined) {
+    return path;
+  }
+  const api = apiUrl(permitApiUrl);
+  if (api === undefined || api.search !== '' || api.hash !== '') {
+    return undefined;
+  }
+  return api.origin + api.pathname.replace(/\/$/u, '');
+}
+
+/**
+ * `loginUrl` with `tenant` as the last value of its query, before a fragment. The rest stays as
+ * the app wrote it: parsing and writing the query again would change one that the app signed.
+ */
+function withTenant(loginUrl: string, tenant: string): string {
+  const hash = loginUrl.indexOf('#');
+  const end = hash === -1 ? loginUrl.length : hash;
+  const address = loginUrl.slice(0, end);
+  const separator = address.includes('?') ? '&' : '?';
+  return `${address}${separator}tenant=${encodeURIComponent(tenant)}${loginUrl.slice(end)}`;
 }
 
 /** A deployment reached on localhost or by IP address serves Elements from its API origin. */
@@ -195,8 +249,8 @@ function approveErrorMessage(status?: number, detail?: unknown): string {
  * and a 422's message can repeat a submitted value.
  *
  * `status` undefined means approve() got no usable answer: a network failure, a timeout, an
- * abort, a success answer whose body is not JSON, or a request ky could not build (a token with
- * a character a header cannot carry, attributes JSON cannot encode). Only that last one is
+ * abort, a success answer whose body is not JSON, or a request that could not be built (a token
+ * with a character a header cannot carry, attributes JSON cannot encode). Only that last one is
  * certain not to have reached the backend: any other failure, a 5xx from a gateway included,
  * may come after the invite was approved.
  */
@@ -210,9 +264,12 @@ export class ApproveError extends Error {
   }
 }
 
-// ApproveError's `detail`, read from an error answer's body; undefined when the body has none or
-// is not read within ERROR_BODY_READ_MS, and then `abort`, the request's, is aborted.
-async function errorReason(response: Response, abort: AbortController): Promise<unknown> {
+// The JSON object in an error answer's body. It is empty when the body holds none or is not read
+// within ERROR_BODY_READ_MS, and then `abort`, the request's, is aborted.
+async function errorBody(
+  response: Response,
+  abort: AbortController,
+): Promise<Record<string, unknown>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stalled = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => {
@@ -224,18 +281,34 @@ async function errorReason(response: Response, abort: AbortController): Promise<
   try {
     body = await Promise.race([response.json(), stalled]);
   } catch {
-    return undefined;
+    return {};
   } finally {
     clearTimeout(timer);
   }
-  if (typeof body !== 'object' || body === null) {
-    return undefined;
+  return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+}
+
+// ApproveError's `detail`, from the body of an error answer; undefined when it names no reason.
+function approveReason(body: Record<string, unknown>): unknown {
+  if ('detail' in body) {
+    return body['detail'];
   }
-  const fields = body as Record<string, unknown>;
-  if ('detail' in fields) {
-    return fields['detail'];
-  }
-  return typeof fields['message'] === 'string' ? fields['message'] : undefined;
+  return typeof body['message'] === 'string' ? body['message'] : undefined;
+}
+
+// Why Permit refused a login, from the body of its answer. Only a text is meant for a person.
+function loginReason(body: Record<string, unknown>): string | undefined {
+  return [body['error'], body['message'], body['detail']]
+    .find((value): value is string => typeof value === 'string' && value !== '')
+    ?.slice(0, LOGIN_REASON_LENGTH);
+}
+
+// The warning for the user key claim, which login() and approve() spell differently.
+function claimDeprecation(name: 'userKeyClaim' | 'user_key_claim'): string {
+  return (
+    `${name} is deprecated and will be removed in 1.0: Permit reads the claim from the ` +
+    "environment's JWKS settings. Delete the option."
+  );
 }
 
 export class PermitElements {
@@ -249,6 +322,9 @@ export class PermitElements {
   private sessionOrigin: string | undefined;
   // The login or logout still running, if any: each call waits for the one before it.
   private pending: Promise<void> | undefined;
+  private readonly elementTokens = new ElementTokens();
+  // How many calls of logout() wait for a login or logout called before them.
+  private waitingLogouts = 0;
   private async loginWithAjax({
     loginUrl,
     loginMethod,
@@ -269,7 +345,8 @@ export class PermitElements {
       if (headers === undefined) {
         throw new Error('When using header login, headers must be defined');
       }
-      requestHeaders = headers;
+      // JavaScript callers can pass null, for no headers of their own.
+      requestHeaders = headers ?? {};
     } else if (loginMethod === LoginMethod.supportsPrivateBrowser) {
       requestHeaders = headers ?? (token ? { Authorization: `Bearer ${token}` } : {});
     }
@@ -278,44 +355,42 @@ export class PermitElements {
     if (frontendOnly && tenant === undefined) {
       throw new Error('When using frontendOnly login, tenant must be defined');
     }
-    if (!frontendOnly && userKeyClaim !== undefined) {
-      console.warn('userKeyClaim will be used only when using frontendOnly login method');
-    }
     const json = frontendOnly
       ? { tenant_id: tenant, user_jwt: userJwt, user_key_claim: userKeyClaim }
       : { tenant };
 
-    // Bound the body read as well as the time to receive headers.
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), LOGIN_REQUEST_MS);
+    // Only frontendOnly asks Permit itself. The answer of the app's own login route is not shown.
+    let reason: string | undefined;
     try {
-      const data = await ky
-        .post(loginUrl, {
-          credentials: 'include',
-          headers: requestHeaders,
-          json,
-          signal: abort.signal,
-        })
-        .json<{ redirect_url?: unknown; url?: unknown }>();
-      const value = frontendOnly ? data.redirect_url : data.url;
-      if (typeof value !== 'string' || !value) {
-        throw new Error('Missing login response URL');
-      }
-      return value;
-    } catch {
+      return await postJson(loginUrl, requestHeaders, json, async (response, abort) => {
+        if (!response.ok) {
+          if (frontendOnly) {
+            reason = loginReason(await errorBody(response, abort));
+          }
+          throw new Error('The login was refused');
+        }
+        const data = await response.json();
+        const value = frontendOnly ? data.redirect_url : data.url;
+        if (typeof value !== 'string' || !value) {
+          if (frontendOnly) {
+            reason = loginReason(data);
+          }
+          throw new TypeError('Missing login response URL');
+        }
+        return value;
+      });
+    } catch (error) {
       this.isConnected = false;
-      // Transport errors carry the full headers and body. Never log or forward them.
-      if (abort.signal.aborted) {
-        throw new Error(
-          `The Permit Elements login request took longer than ${LOGIN_REQUEST_MS / 1000} seconds`,
-        );
-      }
-      throw new Error(
+      let message =
         "Error while trying to login, make sure that you've created a login as route " +
-          'in your application and passed the right credentials',
-      );
-    } finally {
-      clearTimeout(timer);
+        'in your application and passed the right credentials';
+      if (error instanceof RequestTimeoutError) {
+        message = `The Permit Elements login request took longer than ${REQUEST_MS / 1000} seconds`;
+      } else if (reason !== undefined) {
+        message = `Error while trying to login: ${reason}`;
+      }
+      // oxlint-disable-next-line preserve-caught-error -- A cause could quote a credential.
+      throw new Error(message);
     }
   }
 
@@ -364,18 +439,24 @@ export class PermitElements {
       userJwt,
       envId,
       elementIframeUrl,
+      permitApiUrl: givenApiUrl = PERMIT_API_URL,
       trustedOrigins = [],
     } = options;
-    let { permitApiUrl = PERMIT_API_URL } = options;
-    const path = pagePath(permitApiUrl);
-    if (path === undefined && apiUrl(permitApiUrl) === undefined) {
-      throw new Error("login: permitApiUrl must be an http(s) URL or a path on this page's origin");
+    if (options.userKeyClaim !== undefined) {
+      warnOnce(claimDeprecation('userKeyClaim'));
     }
-    permitApiUrl = path ?? permitApiUrl;
+    const permitApiUrl = apiBase(givenApiUrl);
+    if (permitApiUrl === undefined) {
+      throw new Error(
+        "login: permitApiUrl must be an http(s) URL or a path on this page's origin, " +
+          'without a query or fragment',
+      );
+    }
     const trusted = trustedOrigins.map((entry) => trustedOrigin(entry));
     if (this.isConnected) {
-      console.info(
-        'Already connected, if you want to connect to another tenant, please logout first',
+      warnOnce(
+        'login() did nothing: this page is already connected. Call logout() before another ' +
+          'user or tenant logs in.',
       );
       return true;
     }
@@ -387,41 +468,47 @@ export class PermitElements {
       if (loginUrl !== undefined) {
         console.warn('When using frontendOnly login, loginUrl will be ignored');
       }
-      // The frontend login endpoint also accepts environment keys. Keep their case
-      // and reject anything that could change the path or query sent with the JWT.
-      if (typeof envId !== 'string' || !ENV_KEY.test(envId)) {
+      const environment = envIdHex(envId);
+      if (environment === undefined) {
         throw new Error(
-          'When using frontendOnly login, envId must be a Permit environment id or key',
+          "login: envId must be the environment's id, not its key. The id is the envId value " +
+            "in the iframe address that the dashboard's Generate Code dialog shows.",
         );
       }
-      const environment =
-        UUID.test(envId) || ENV_ID.test(envId.toLowerCase()) ? envIdHex(envId) : envId;
       iframeUrl = await this.loginWithAjax({
         ...options,
         loginUrl: `${permitApiUrl}/v2/auth/${environment}/elements_fe_login_as`,
       });
+      pageUrl(iframeUrl, "login: the address in Permit's answer");
     } else {
       if (!loginUrl) {
         throw new Error('When using bearer, header or cookie login, loginUrl must be defined');
       }
+      pageUrl(loginUrl, 'login: loginUrl');
       if (loginMethod === LoginMethod.supportsPrivateBrowser) {
         if (!elementIframeUrl) {
           throw new Error(
             'When using supportsPrivateBrowser login, elementIframeUrl must be defined',
           );
         }
+        const element = pageUrl(elementIframeUrl, 'login: elementIframeUrl');
+        // From here on the element gets the token of this login only.
+        this.elementTokens.stop(element);
         const iframeToken = await this.loginWithAjax({ ...options, loginUrl });
-        sendTokenToIframe(iframeToken, elementIframeUrl);
+        // A logout() that waits was called after this login, so it ends this one too.
+        if (this.waitingLogouts === 0) {
+          this.elementTokens.send(iframeToken, element);
+        }
         return true;
       }
-      if (loginMethod === LoginMethod.cookie) {
-        iframeUrl = loginUrl;
-        if (tenant) {
-          const separator = loginUrl.includes('?') ? '&' : '?';
-          iframeUrl = `${loginUrl}${separator}tenant=${encodeURIComponent(tenant)}`;
-        }
-      } else {
+      if (loginMethod === LoginMethod.bearer || loginMethod === LoginMethod.header) {
         iframeUrl = await this.loginWithAjax({ ...options, loginUrl });
+        pageUrl(iframeUrl, "login: the address in the login route's answer");
+      } else {
+        // As in earlier versions, a method that LoginMethod doesn't have is a cookie login without a
+        // tenant.
+        const cookie = loginMethod === LoginMethod.cookie;
+        iframeUrl = cookie && tenant ? withTenant(loginUrl, tenant) : loginUrl;
       }
     }
 
@@ -437,7 +524,13 @@ export class PermitElements {
       // The login iframe's window, kept from when it was added: removing the iframe nulls
       // its contentWindow, which must not then match a message without a source.
       let frameWindow: Window | null = null;
-      const stopListening = () => window.removeEventListener('message', onMessage, false);
+      let afterLoad: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        clearTimeout(limit);
+        clearTimeout(afterLoad);
+        window.removeEventListener('message', onMessage, false);
+        iframe.remove();
+      };
       const onMessage = (msg: MessageEvent) => {
         // Only our login iframe answers, and only from a Permit embed origin. A success
         // answer also sets where logout() and approve() go, so it is never taken from
@@ -446,7 +539,7 @@ export class PermitElements {
           return;
         }
         if (msg.data?.success === true && isPermitEmbedOrigin(msg.origin, permitApiUrl)) {
-          stopListening();
+          finish();
           this.isConnected = true;
           this.me = msg.data.me;
           // Later calls for other environments go to the deployment that answered: the one
@@ -464,43 +557,62 @@ export class PermitElements {
           msg.data?.success === false &&
           isPermitEmbedOrigin(msg.origin, permitApiUrl, trusted)
         ) {
-          stopListening();
+          finish();
           this.isConnected = false;
           reject(loginError(msg.data.error));
         }
       };
+      const giveUp = (reason: string) => {
+        finish();
+        reject(new Error(reason));
+      };
+      const limit = setTimeout(() => {
+        giveUp(
+          `The Permit Elements login did not answer within ${LOGIN_FRAME_MS / 1000} seconds; ` +
+            'not connected. A deployment other than Permit SaaS must pass its API URL as ' +
+            'permitApiUrl.',
+        );
+      }, LOGIN_FRAME_MS);
+      iframe.addEventListener('load', () => {
+        clearTimeout(afterLoad);
+        afterLoad = setTimeout(() => {
+          giveUp(
+            'The login page gave no answer: the login route did not redirect to ' +
+              "Permit's login address, the login link was used or has expired, or " +
+              'permitApiUrl does not name this deployment.',
+          );
+        }, AFTER_LOAD_MS);
+      });
       window.addEventListener('message', onMessage, false);
       try {
         document.body.append(iframe);
       } catch (error) {
-        stopListening();
+        finish();
         throw error;
       }
       frameWindow = iframe.contentWindow;
-      // No answer can come once the iframe is gone: login() rejects. After an answer,
-      // reject() is a no-op.
-      setTimeout(() => {
-        iframe.remove();
-        stopListening();
-        reject(
-          new Error(
-            'The Permit Elements login did not answer; not connected. A deployment other ' +
-              'than Permit SaaS must pass its API URL as permitApiUrl.',
-          ),
-        );
-      }, IFRAME_LIFETIME_MS);
     });
   };
 
-  approve = async ({
-    inviteCode,
-    email,
-    token,
-    envId,
-    user_key_claim = 'sub',
-    attributes = {},
-    permitApiUrl,
-  }: ApproveInterface): Promise<unknown> => {
+  approve = async (options: ApproveInterface): Promise<unknown> => {
+    const {
+      inviteCode,
+      email,
+      token,
+      envId,
+      user_key_claim = 'sub',
+      attributes = {},
+      permitApiUrl,
+    } = options;
+    if (options.user_key_claim !== undefined) {
+      warnOnce(claimDeprecation('user_key_claim'));
+    }
+    if (options.attributes !== undefined) {
+      warnOnce(
+        'attributes is deprecated and will be removed in 1.0: it is not applied. Set user ' +
+          'attributes from your backend.',
+      );
+    }
     const envHex = envIdHex(envId);
     if (envHex === undefined) {
       throw new Error('approve: envId must be a Permit environment id');
@@ -528,30 +640,31 @@ export class PermitElements {
       user_key_claim,
       attributes,
     };
-    // Read failures ourselves so we retain the status even when the error body stalls or
-    // contains invalid JSON. A transport error can include credentials and must stay private.
-    const abort = new AbortController();
-    let response: Response;
+    // Kept outside the request, so an error answer whose body stalls still reports its status.
+    let status: number | undefined;
     try {
-      response = await ky.post(approveUrl, {
-        credentials: 'include',
-        headers: { Authorization: `Bearer ${token}` },
-        json: params,
-        signal: abort.signal,
-        throwHttpErrors: false,
+      const headers = { Authorization: `Bearer ${token}` };
+      return await postJson(approveUrl, headers, params, async (response, abort) => {
+        if (response.ok) {
+          const text = await response.text();
+          return text === '' ? '' : JSON.parse(text);
+        }
+        ({ status } = response);
+        throw new ApproveError(status, approveReason(await errorBody(response, abort)));
       });
-      if (response.ok) {
-        const text = await response.text();
-        return text === '' ? '' : JSON.parse(text);
-      }
-    } catch {
-      throw new ApproveError();
+    } catch (error) {
+      throw error instanceof ApproveError ? error : new ApproveError(status);
     }
-    throw new ApproveError(response.status, await errorReason(response, abort));
   };
 
-  logout = (logoutCustomUrl?: string): Promise<boolean> =>
-    this.serialize(() => this.endSession(logoutCustomUrl));
+  logout = (logoutCustomUrl?: string): Promise<boolean> => {
+    this.elementTokens.stopAll();
+    this.waitingLogouts += 1;
+    return this.serialize(() => {
+      this.waitingLogouts -= 1;
+      return this.endSession(logoutCustomUrl);
+    });
+  };
 
   /** The environment of the current login session, if it has one. */
   private sessionEnvId(): string | undefined {
@@ -561,7 +674,9 @@ export class PermitElements {
   private endSession = async (logoutCustomUrl?: string): Promise<boolean> => {
     this.isConnected = false;
     let logoutUrl = logoutCustomUrl;
-    if (!logoutUrl) {
+    if (logoutUrl) {
+      pageUrl(logoutUrl, 'logout: logoutUrl');
+    } else {
       // The session lives on the origin that answered its login; a session set some other
       // way (no login answer seen) is on the environment's embed origin.
       const embedOrigin =
@@ -574,8 +689,6 @@ export class PermitElements {
       }
       logoutUrl = `${embedOrigin}/v2/auth/logout`;
     }
-    this.me = undefined;
-    this.sessionOrigin = undefined;
     const iframe = document.createElement('iframe');
     iframe.id = 'permit-iframe-logout';
     iframe.style.width = '1px';
@@ -584,31 +697,33 @@ export class PermitElements {
     iframe.src = logoutUrl;
     iframe.style.top = '-10px';
     iframe.style.left = '-10px';
-    // Resolve once the logout request has loaded, or after LOGOUT_WAIT_MS. The iframe is
-    // removed only once it has loaded: removing it earlier would cancel the request.
+    // The iframe is removed only once it has loaded or the wait is over: removing it earlier
+    // would cancel the request.
     return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(true), LOGOUT_WAIT_MS);
-      iframe.addEventListener(
-        'load',
-        () => {
-          clearTimeout(timer);
-          iframe.remove();
-          resolve(true);
-        },
-        { once: true },
-      );
+      const finish = () => {
+        clearTimeout(timer);
+        iframe.remove();
+        resolve(true);
+      };
+      const timer = setTimeout(finish, LOGOUT_WAIT_MS);
+      iframe.addEventListener('load', finish, { once: true });
       try {
         document.body.append(iframe);
       } catch (error) {
         clearTimeout(timer);
         throw error;
       }
+      // Kept until here, so a logout that couldn't add its iframe can be tried again.
+      this.me = undefined;
+      this.sessionOrigin = undefined;
     });
   };
 
   help = (): string => {
-    const helpMessage = `Permit elements lets you display Permit elements in your application
-      To use this feature you need to follow these instructions: https://permit.io/docs/elements`;
+    const helpMessage =
+      'Permit elements lets you display Permit elements in your application.\n' +
+      'To use this feature, follow these instructions: ' +
+      'https://docs.permit.io/embeddable-uis/overview/';
     console.info(helpMessage);
     return helpMessage;
   };

@@ -29,10 +29,12 @@ const invite = { inviteCode: 'invite', email: 'example@example.com', envId, toke
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.stubGlobal('document', { baseURI: 'https://app.example.com/' });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -103,6 +105,27 @@ test.each([frontend, bearer, header, { ...browser, token }])(
   },
 );
 
+// An answer whose headers arrive and whose body never ends.
+const stalled = (status: number) => new Response(new ReadableStream(), { status });
+
+test('a refused login rejects at once, even if the body of the answer never ends', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(stalled(500));
+  await expect(new PermitElements().login(bearer)).rejects.toThrow('Error while trying to login');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('an accepted login whose answer never ends rejects after 10 seconds', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(stalled(200));
+  const login = expect(new PermitElements().login(bearer)).rejects.toThrow(
+    'login request took longer than 10 seconds',
+  );
+  await vi.advanceTimersByTimeAsync(10_000);
+  await login;
+  const [request, init] = fetchMock.mock.calls[0] ?? [];
+  expect((request as Request).signal.aborted).toBe(true);
+  expect(init?.signal?.aborted).toBe(true);
+});
+
 test.each([
   '',
   'other/path',
@@ -112,26 +135,31 @@ test.each([
   `${envId}?foo`,
   `${envId}#bar`,
   '../',
-])('invalid frontendOnly environment %s fails before transmitting a JWT', async (invalid) => {
+  'production',
+  'My_deployment-2',
+  undefined,
+])('the frontendOnly envId %s is refused before a JWT is sent', async (invalid) => {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected fetch'));
-  await expect(new PermitElements().login({ ...frontend, envId: invalid })).rejects.toThrow(
-    'When using frontendOnly login, envId must be a Permit environment id',
+  const options = { ...frontend, envId: invalid } as LoginInterface;
+  await expect(new PermitElements().login(options)).rejects.toThrow(
+    "login: envId must be the environment's id, not its key. The id is the envId value in the " +
+      "iframe address that the dashboard's Generate Code dialog shows.",
   );
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 test.each([
-  ['01234567-89AB-CDEF-0123-456789ABCDEF', envId],
-  [envId.toUpperCase(), envId],
-  ['My_deployment-2', 'My_deployment-2'],
-])('frontendOnly accepts the environment ID or key %s', async (value, expected) => {
+  '01234567-89AB-CDEF-0123-456789ABCDEF',
+  '01234567-89ab-cdef-0123-456789abcdef',
+  envId.toUpperCase(),
+])('frontendOnly sends the environment id %s as 32 lower-case hex digits', async (value) => {
   const fetchMock = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValue(Response.json({}, { status: 401 }));
   const options = { ...frontend, envId: value };
   await expect(new PermitElements().login(options)).rejects.toThrow('Error while trying to login');
   const request = fetchMock.mock.calls[0]?.[0] as Request;
-  expect(request.url).toBe(`https://api.permit.io/v2/auth/${expected}/elements_fe_login_as`);
+  expect(request.url).toBe(`https://api.permit.io/v2/auth/${envId}/elements_fe_login_as`);
 });
 test.each([
   { options: { loginMethod: LoginMethod.cookie }, missing: 'loginUrl' },
@@ -155,5 +183,64 @@ test.each([{}, { url: '' }, { url: 42 }])(
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body));
     await expect(new PermitElements().login(bearer)).rejects.toThrow('Error while trying to login');
     expect(console.error).not.toHaveBeenCalled();
+  },
+);
+
+const LOGIN_FAILED =
+  "Error while trying to login, make sure that you've created a login as route in your " +
+  'application and passed the right credentials';
+
+function refuse(body: unknown, status = 400) {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body, { status }));
+}
+
+test.each([
+  { body: { message: 'from message', title: 'a title' }, reason: 'from message' },
+  { body: { detail: 'from detail' }, reason: 'from detail' },
+  { body: { error: 'from error', message: 'from message' }, reason: 'from error' },
+  { body: { error: { code: 1 }, message: '', detail: 'from detail' }, reason: 'from detail' },
+  { body: { message: 'x'.repeat(301) }, reason: 'x'.repeat(300) },
+])("a refused frontendOnly login shows Permit's reason, case %#", async ({ body, reason }) => {
+  refuse(body);
+  await expect(new PermitElements().login(frontend)).rejects.toThrow(
+    new Error(`Error while trying to login: ${reason}`),
+  );
+  expect(console.error).not.toHaveBeenCalled();
+});
+
+test('a frontendOnly answer without an address shows its reason', async () => {
+  refuse({ redirect_url: null, error: 'User not found' }, 200);
+  await expect(new PermitElements().login(frontend)).rejects.toThrow(
+    new Error('Error while trying to login: User not found'),
+  );
+});
+
+test.each([
+  { detail: [{ loc: ['body', 'user_jwt'], msg: 'bad value', input: userJwt }] },
+  { detail: { user_jwt: userJwt }, error: 42, message: null },
+  {},
+  [],
+  null,
+  'text',
+])('a refused frontendOnly login shows only a reason that is a text, case %#', async (body) => {
+  refuse(body, 422);
+  await expect(new PermitElements().login(frontend)).rejects.toThrow(new Error(LOGIN_FAILED));
+});
+
+test('a frontendOnly refusal whose body never ends is reported after 2 seconds', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(stalled(400));
+  const login = expect(new PermitElements().login(frontend)).rejects.toThrow(
+    new Error(LOGIN_FAILED),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  await login;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([bearer, header, { ...browser, token }])(
+  "$loginMethod does not show the text of the app's own login route",
+  async (options) => {
+    refuse({ message: 'from the login route' });
+    await expect(new PermitElements().login(options)).rejects.toThrow(new Error(LOGIN_FAILED));
   },
 );

@@ -1,26 +1,19 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
+import { chooseDistTag, parseVersion, publishedDistTag } from '#scripts/npm-dist-tag.mjs';
+
 const npm = promisify(execFile);
 const registry = 'https://registry.npmjs.org';
 const packageName = '@permitio/permit-js';
-const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 
-function newerThan(version, latest) {
-  const left = version.split('.').map(BigInt);
-  const right = latest.split('.').map(BigInt);
-  for (const [index, part] of left.entries()) {
-    if (part !== right[index]) return part > right[index];
-  }
-  return false;
-}
-
-async function needsUpload(version, bytes, request) {
+async function lookUp(version, bytes, request) {
   const response = await request(`${registry}/@permitio%2fpermit-js?write=true`, {
     signal: AbortSignal.timeout(60_000),
     redirect: 'error',
@@ -31,10 +24,11 @@ async function needsUpload(version, bytes, request) {
   }
   const metadata = await response.json();
   const releases = metadata?.versions;
-  const latest = metadata?.['dist-tags']?.latest;
+  const distTags = metadata?.['dist-tags'];
+  const latest = distTags?.latest;
   if (
     metadata?.name !== packageName ||
-    !stable.test(latest) ||
+    !latest ||
     releases?.[latest]?.version !== latest ||
     releases[latest].name !== packageName
   ) {
@@ -50,12 +44,9 @@ async function needsUpload(version, bytes, request) {
     ) {
       throw new Error(`Conflicting registry data for ${packageName}@${version}.`);
     }
-    return false;
+    return { published: true, tag: publishedDistTag({ version, distTags }) };
   }
-  if (!newerThan(version, latest)) {
-    throw new Error(`Refusing to move latest from ${latest} back to ${version}.`);
-  }
-  return true;
+  return { published: false, tag: chooseDistTag({ version, distTags }) };
 }
 
 async function download(version, timeout) {
@@ -96,7 +87,7 @@ function transient(error) {
   );
 }
 
-function upload() {
+function upload(tag) {
   execFileSync(
     'npm',
     [
@@ -107,7 +98,7 @@ function upload() {
       'public',
       '--provenance',
       '--tag',
-      'latest',
+      tag,
       '--registry',
       registry,
     ],
@@ -118,7 +109,8 @@ function upload() {
 /**
  * Upload an absent release once and independently verify what consumers download.
  *
- * @param {object} options Tested bytes, stable version, and optional I/O for offline tests.
+ * @param {object} options Tested bytes, their version, and optional I/O for offline tests.
+ * @returns {Promise<string>} The npm dist-tag of the version, or `none` if a newer one has it.
  * @throws If registry identity, integrity, availability or release order cannot be verified.
  */
 export async function publishAndVerify({
@@ -130,10 +122,9 @@ export async function publishAndVerify({
   now = Date.now,
   wait = sleep,
 }) {
-  if (!stable.test(version)) throw new Error('Only stable x.y.z versions can use latest.');
-  if (await needsUpload(version, bytes, request)) {
-    await publish();
-  }
+  parseVersion(version);
+  const { published, tag } = await lookUp(version, bytes, request);
+  if (!published) await publish(tag);
   const deadline = now() + 600_000;
   while (now() < deadline) {
     const timeout = Math.min(60_000, deadline - now());
@@ -141,7 +132,7 @@ export async function publishAndVerify({
     try {
       const downloaded = await pack(version, timeout);
       if (!bytes.equals(downloaded)) throw new Error(`Downloaded bytes differ for ${version}.`);
-      return;
+      return tag;
     } catch (error) {
       if (!transient(error)) throw error;
       const delay = Math.min(15_000, deadline - now());
@@ -161,6 +152,7 @@ if (import.meta.main) {
   if (name !== packageName || version !== process.env.RELEASE_TAG) {
     throw new Error('The tested archive does not match the package name and release tag.');
   }
-  await publishAndVerify({ version, bytes });
-  console.log(`Verified ${name}@${version} against the tested archive.`);
+  const tag = await publishAndVerify({ version, bytes });
+  appendFileSync(process.env.GITHUB_OUTPUT, `npm-tag=${tag}\n`);
+  console.log(`Verified ${name}@${version} (npm tag: ${tag}) against the tested archive.`);
 }

@@ -3,9 +3,11 @@ export { ApproveError } from '#src/elements';
 export { LoginMethod } from '#src/types';
 export type {
   ApproveInterface,
+  ApproveOptions,
   Elements,
   FoAzInterface,
   LoginInterface,
+  LoginOptions,
   PermitProxy,
   Proxy,
   deleteInterface,
