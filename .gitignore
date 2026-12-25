@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+.stryker-tmp/
+test-results/
 *.tsbuildinfo
 *.tgz
 *.log

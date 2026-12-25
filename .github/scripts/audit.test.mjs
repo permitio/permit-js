@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-import { combine } from '#scripts/audit.mjs';
+import { readScan } from '#scripts/audit.mjs';
 
 function scan() {
   return {
@@ -29,27 +33,51 @@ function vulnerable() {
   return result;
 }
 
-test('locked and fresh scans count each advisory only once', () => {
-  const { metadata, advisories } = combine([vulnerable(), vulnerable()]);
-  assert.equal(metadata.totalDependencies, 8);
-  assert.equal(metadata.vulnerabilities.high, 1);
-  assert.equal(Object.keys(advisories).length, 1);
-  assert.equal(combine([scan(), scan()]).metadata.vulnerabilities.high, 0);
+test('the report counts each advisory once, however many paths pnpm counts', () => {
+  const found = vulnerable();
+  found.report.metadata.vulnerabilities.high = 3;
+  const { advisories, metadata } = readScan(found);
+  assert.deepEqual(advisories, found.report.advisories);
+  assert.deepEqual(metadata, vulnerable().report.metadata);
 });
 
 test('an incomplete scan, empty inventory or inconsistent finding cannot pass', () => {
-  assert.throws(() => combine([]), /No dependencies/u);
+  assert.throws(() => readScan({ status: 0, report: {} }), /inventory/u);
   const empty = scan();
   empty.report.metadata.totalDependencies = 0;
-  assert.throws(() => combine([scan(), empty]), /inventory/u);
+  assert.throws(() => readScan(empty), /inventory/u);
   const incomplete = scan();
   incomplete.report.metadata.vulnerabilities.high = 2;
-  assert.throws(() => combine([incomplete]), /Invalid high count/u);
+  assert.throws(() => readScan(incomplete), /Invalid high count/u);
   const malformed = vulnerable();
   delete malformed.report.advisories[1].module_name;
-  assert.throws(() => combine([malformed]), /incomplete finding/u);
-  const conflicting = vulnerable();
-  conflicting.report.advisories[1].module_name = 'another';
-  assert.throws(() => combine([vulnerable(), conflicting]), /Conflicting/u);
-  assert.throws(() => combine([{ ...scan(), status: 2 }]), /exit status/u);
+  assert.throws(() => readScan(malformed), /incomplete finding/u);
+  assert.throws(() => readScan({ ...scan(), status: 2 }), /exit status/u);
+});
+
+/** Runs the audit command with a pnpm that reports the given scan. */
+function audit({ status, report }) {
+  const cwd = mkdtempSync(join(tmpdir(), 'audit-'));
+  try {
+    const pnpm = `#!/usr/bin/env bash
+[[ $* == 'audit --json' ]] || exit 9
+printf '%s' "$REPORT"
+exit ${status}
+`;
+    writeFileSync(join(cwd, 'pnpm'), pnpm, { mode: 0o755 });
+    return spawnSync(process.execPath, [resolve('.github/scripts/audit.mjs')], {
+      cwd,
+      encoding: 'utf8',
+      env: { PATH: `${cwd}:${process.env.PATH}`, REPORT: JSON.stringify(report) },
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test('the command passes a clean lockfile, and fails for an advisory or a failed scan', () => {
+  const clean = audit(scan());
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(audit(vulnerable()).status, 1);
+  assert.equal(audit({ status: 1, report: {} }).status, 2);
 });

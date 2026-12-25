@@ -7,7 +7,6 @@
     "pedantic": "warn",
     "style": "warn"
   },
-  "ignorePatterns": ["dist/**", "coverage/**", "node_modules/**"],
   "env": {
     "builtin": true,
     "node": true,
@@ -15,20 +14,12 @@
     "browser": true
   },
   "rules": {
-    "no-unused-vars": [
-      "error",
-      {
-        "argsIgnorePattern": "^_",
-        "varsIgnorePattern": "^_"
-      }
-    ],
     "curly": ["warn", "multi-line"],
     "func-style": ["warn", "declaration", { "allowArrowFunctions": true }],
     "id-length": ["warn", { "exceptions": ["_", "a", "b"], "exceptionPatterns": ["^[A-Z]$"] }],
     // `import { type A }` alone still loads the module at run time; `import type` does not.
     "import/consistent-type-specifier-style": ["warn", "prefer-top-level-if-only-type-imports"],
     "max-params": ["warn", 5],
-    "no-underscore-dangle": ["warn", { "allow": ["_permit"] }],
     "one-var": ["warn", "never"],
     "sort-imports": ["warn", { "ignoreCase": true, "ignoreDeclarationSort": true }],
     // Keep named exports, native JSON nulls and public interface signatures.
@@ -50,6 +41,8 @@
     "max-lines-per-function": "off",
     "max-statements": "off",
     "no-magic-numbers": "off",
+    // TypeScript reports a name declared twice, and allows a type with the name of a value.
+    "no-redeclare": "off",
     "no-ternary": "off",
     "sort-keys": "off",
     "typescript/parameter-properties": "off",

@@ -8,7 +8,7 @@ const config: ViteUserConfig = {
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      reporter: ['text', 'lcov'],
+      reporter: 'text',
       thresholds: { statements: 90, functions: 90, branches: 85, lines: 90 },
     },
   },

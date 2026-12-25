@@ -1,3 +1,5 @@
+packages:
+  - tools/reference
 engineStrict: true
 ignoreScripts: true
 minimumReleaseAge: 10080
@@ -7,3 +9,8 @@ autoInstallPeers: false
 permissions:
   tsdown:
     skills: false
+overrides:
+  # Stryker 10 and TypeDoc 0.28 ask for versions that have advisories. TypeDoc fails with 11.
+  '@stryker-mutator/core>minimatch': 11.0.17
+  'typedoc>minimatch': 6.2.3
+  'typed-rest-client>qs': 6.17.2

@@ -1,15 +1,18 @@
 {
+  // The source runs in browsers: ES2022, without the types of Node.js. The DOM types also hold APIs
+  // that are newer than the oldest supported browser.
   "compilerOptions": {
-    "target": "ES2020",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": ["node"],
+    "types": [],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noImplicitOverride": true,
     "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedSideEffectImports": true,
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "noImplicitReturns": true,
@@ -18,5 +21,5 @@
     "declaration": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "test/*.test.ts", "vitest.config.ts"]
+  "include": ["src/**/*.ts"]
 }

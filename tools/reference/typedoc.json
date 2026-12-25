@@ -1,0 +1,14 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "@permitio/permit-js",
+  "entryPoints": ["../../src/index.ts"],
+  "tsconfig": "../../tsconfig.json",
+  "readme": "../../README.md",
+  "projectDocuments": ["../../MIGRATION.md"],
+  "alwaysCreateEntryPointModule": false,
+  "highlightLanguages": ["bash", "html", "svelte", "tsx", "typescript", "vue"],
+  "out": "dist",
+  "treatWarningsAsErrors": true,
+  "validation": { "notDocumented": true },
+  "requiredToBeDocumented": ["Class", "Method"]
+}

@@ -1,14 +1,27 @@
 import permit, {
+  type ApprovedUser,
   ApproveError,
-  type LoginInterface,
+  ElementsError,
+  type ElementsErrorCode,
   LoginMethod,
-  type PermitProxy,
+  type LoginOptions,
+  type MountedElement,
 } from '@permitio/permit-js';
 
-const options: LoginInterface = { loginMethod: LoginMethod.cookie, loginUrl: '/login' };
-const loggedIn: Promise<boolean> = permit.elements.login(options);
-const status: number | undefined = new ApproveError().status;
-const client: PermitProxy = permit.proxy.getProxy({ proxyId: 'example', token: 'example-token' });
-void loggedIn;
-void status;
-void client;
+const options: LoginOptions = { loginMethod: LoginMethod.bearer, loginUrl: '/login', token: 't' };
+const method: LoginMethod = 'cookie';
+const envId = '0123456789abcdef0123456789abcdef';
+export const loggedIn: Promise<true> = permit.elements.login(options);
+export const sameMethod: typeof LoginMethod.cookie = method;
+export const mounted: MountedElement = permit.elements.mount(document.body, {
+  element: 'user-management',
+  envId,
+});
+export const approved: Promise<ApprovedUser> = permit.elements.approve({
+  inviteCode: 'code',
+  email: 'a@example.com',
+  token: 't',
+  envId,
+});
+export const code: ElementsErrorCode = new ElementsError('TIMEOUT', 'No answer').code;
+export const status: number | undefined = new ApproveError('TIMEOUT', 'No answer').status;
