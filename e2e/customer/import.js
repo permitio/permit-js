@@ -1,3 +1,3 @@
-import permit, { ApproveError, LoginMethod } from '@permitio/permit-js';
+import permit, { ApproveError, ElementsError, LoginMethod } from '@permitio/permit-js';
 
-Object.assign(globalThis, { permit, ApproveError, LoginMethod });
+Object.assign(globalThis, { permit, ApproveError, ElementsError, LoginMethod });

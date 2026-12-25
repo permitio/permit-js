@@ -1,38 +1,27 @@
-/* oxlint-disable import/no-named-as-default-member -- The bridge puts these names on permit. */
 import permit, {
+  type ApprovedUser,
   ApproveError,
-  type ApproveOptions,
-  type LoginInterface,
+  ElementsError,
+  type ElementsErrorCode,
   LoginMethod,
   type LoginOptions,
-  type PermitProxy,
+  type MountedElement,
 } from '@permitio/permit-js';
 
-const options: LoginInterface = { loginMethod: LoginMethod.cookie, loginUrl: '/login' };
-const loggedIn: Promise<boolean> = permit.elements.login(options);
-const sameOptions: LoginOptions = options;
-const invite: ApproveOptions = {
+const options: LoginOptions = { loginMethod: LoginMethod.bearer, loginUrl: '/login', token: 't' };
+const method: LoginMethod = 'cookie';
+const envId = '0123456789abcdef0123456789abcdef';
+export const loggedIn: Promise<true> = permit.elements.login(options);
+export const sameMethod: typeof LoginMethod.cookie = method;
+export const mounted: MountedElement = permit.elements.mount(document.body, {
+  element: 'user-management',
+  envId,
+});
+export const approved: Promise<ApprovedUser> = permit.elements.approve({
   inviteCode: 'code',
   email: 'a@example.com',
   token: 't',
-  envId: 'id',
-};
-const logoutUrl: string | undefined = options.loginUrl;
-const loggedOut: Promise<boolean> = permit.elements.logout();
-const loggedOutThere: Promise<boolean> = permit.elements.logout(logoutUrl);
-const status: number | undefined = new ApproveError().status;
-const respelled: Promise<boolean> = permit.default.elements.login({
-  loginMethod: permit.LoginMethod.cookie,
-  loginUrl: '/login',
+  envId,
 });
-const respelledStatus: number | undefined = new permit.ApproveError().status;
-const client: PermitProxy = permit.proxy.getProxy({ proxyId: 'example', token: 'example-token' });
-void loggedIn;
-void sameOptions;
-void invite;
-void loggedOut;
-void loggedOutThere;
-void status;
-void respelled;
-void respelledStatus;
-void client;
+export const code: ElementsErrorCode = new ElementsError('TIMEOUT', 'No answer').code;
+export const status: number | undefined = new ApproveError('TIMEOUT', 'No answer').status;

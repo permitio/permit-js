@@ -7,30 +7,23 @@ import { join } from 'node:path';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import { build } from 'vite';
 
-import type sdk from '#src/index';
 import type {
   ApproveError as ApproveErrorClass,
-  ApproveInterface,
-  LoginInterface,
-  LoginMethod as LoginMethodEnum,
+  ApproveOptions,
+  ElementOptions,
+  ElementsError as ElementsErrorClass,
+  ElementsErrorCode,
+  LoginMethod as LoginMethodValues,
+  PermitJs,
 } from '#src/index';
-import {
-  API,
-  APP,
-  EMBED,
-  ENV_ID,
-  INVITE,
-  LOGIN_PAGE,
-  LOGOUT,
-  type Resources,
-  StandIn,
-} from '#e2e/stand-in';
+import { API, EMBED, ENV_ID, INVITE, type Resources, StandIn } from '#e2e/stand-in';
 
 declare global {
   // What the customer's page sets, see customer/.
-  var permit: typeof sdk;
+  var permit: PermitJs;
   var ApproveError: typeof ApproveErrorClass;
-  var LoginMethod: typeof LoginMethodEnum;
+  var ElementsError: typeof ElementsErrorClass;
+  var LoginMethod: typeof LoginMethodValues;
   // What the page fixture sets.
   var report: (where: string, text: string) => Promise<void>;
   var textOf: (value: unknown) => string;
@@ -50,12 +43,16 @@ function makeCertificate(): Resources['certificate'] {
   }
 }
 
-/** Bundles a customer's app, which gets the built SDK through the package's exports. */
-async function bundle(entry: string): Promise<string> {
+/**
+ * Bundles a customer's app, which gets the built SDK through the package's exports, or another
+ * version of it from the folder `sdk`.
+ */
+export async function bundle(entry: string, sdk?: string): Promise<string> {
   const result = await build({
     configFile: false,
     root: import.meta.dirname,
     logLevel: 'warn',
+    resolve: { alias: sdk === undefined ? {} : { '@permitio/permit-js': sdk } },
     build: { write: false, minify: false, lib: { entry, formats: ['es'], fileName: 'app' } },
   });
   const [output] = [result].flat();
@@ -156,8 +153,8 @@ type Outcome = { value: unknown } | { rejected: unknown };
 /** Calls the SDK in the page. Gives what the promise resolved to or was rejected with. */
 export function call(
   page: Page,
-  name: keyof typeof sdk.elements,
-  options?: LoginInterface | ApproveInterface | string,
+  name: 'login' | 'logout' | 'approve',
+  options?: object,
 ): Promise<Outcome> {
   return page.evaluate(
     async ([method, argument]) => {
@@ -166,67 +163,64 @@ export function call(
         return { value: await run(argument) };
       } catch (error) {
         await globalThis.report('a rejection', globalThis.textOf(error));
-        if (!(error instanceof Error)) return { rejected: error };
-        const { name: type, message } = error;
-        if (!(error instanceof ApproveError)) return { rejected: { name: type, message } };
-        const { status, detail } = error;
-        return { rejected: { name: type, message, status, detail } };
+        const { name: type, code, message, status, detail } = error as ApproveErrorClass;
+        return { rejected: { name: type, code, message, status, detail } };
       }
     },
     [name, options] as const,
   );
 }
 
-/** Addresses that are not an http or https URL. */
-// oxlint-disable-next-line no-script-url -- The SDK has to refuse it.
-export const notHttp = ['javascript:void 0', 'data:text/html,', 'about:blank', 'https://'];
+/** The outcome of a call that rejects with an ElementsError whose message contains `text`. */
+export function failure(code: ElementsErrorCode, text: string, status?: number): Outcome {
+  const message = expect.stringContaining(text);
+  return { rejected: { name: 'ElementsError', code, message, status } };
+}
 
-type Options = Omit<LoginInterface, 'loginMethod'>;
-
-/** Options of a login as alice to the tenant east, for the methods that open a cookie session. */
+/** Options of a login as alice to the tenant east, for each login method. */
 export const logins = {
-  cookie: (): Options => ({ loginUrl: '/login', tenant: 'east', permitApiUrl: API }),
-  bearer: (standIn: StandIn): Options => ({
+  cookie: () => ({ loginUrl: '/login', tenant: 'east', permitApiUrl: API, embedUrl: EMBED }),
+  bearer: (standIn: StandIn) => ({
     ...logins.cookie(),
     token: standIn.credential('alice', 'bearer token'),
   }),
-  header: (standIn: StandIn): Options => ({
+  header: (standIn: StandIn) => ({
     ...logins.cookie(),
     headers: { 'X-Demo-Session': standIn.credential('alice', 'header value') },
   }),
-  frontendOnly: (standIn: StandIn): Options => ({
+  frontendOnly: (standIn: StandIn) => ({
     userJwt: standIn.credential('alice', 'JWT'),
     tenant: 'east',
     envId: ENV_ID,
     permitApiUrl: API,
+    embedUrl: EMBED,
+  }),
+  supportsPrivateBrowser: (standIn: StandIn) => ({
+    loginUrl: '/element-token',
+    tenant: 'east',
+    token: standIn.credential('alice', 'bearer token'),
+    permitApiUrl: API,
+    embedUrl: EMBED,
   }),
 };
 
-export function login(
-  page: Page,
-  method: keyof typeof logins | 'supportsPrivateBrowser',
-  options: Options,
-): Promise<Outcome> {
-  return call(page, 'login', { ...options, loginMethod: method as LoginInterface['loginMethod'] });
+export function login(page: Page, method: keyof typeof logins, options: object): Promise<Outcome> {
+  return call(page, 'login', { ...options, loginMethod: method });
 }
 
-export function approve(page: Page, standIn: StandIn): Promise<Outcome> {
+export function approve(
+  page: Page,
+  standIn: StandIn,
+  options: Partial<ApproveOptions> = {},
+): Promise<Outcome> {
   return call(page, 'approve', {
     inviteCode: INVITE,
     email: 'alice@example.test',
     token: standIn.credential('alice', 'JWT'),
     envId: ENV_ID,
     permitApiUrl: API,
+    ...options,
   });
-}
-
-/**
- * Expects that the page has sent nothing since it loaded. It logs in first, because a request may
- * still be on its way: one sent before that login arrives before the login ends.
- */
-export async function expectNothingSent(page: Page, standIn: StandIn): Promise<void> {
-  expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
-  expect(standIn.requests).toEqual([`GET ${APP}/login`, `GET ${LOGIN_PAGE}`]);
 }
 
 /** Adds an iframe to the page and gives its body. */
@@ -244,22 +238,24 @@ export async function addFrame(page: Page, url: string): Promise<Locator> {
   return page.frameLocator(`#${id}`).locator('body');
 }
 
-/** Opens an element that uses the session cookie. */
-export function openElement(page: Page): Promise<Locator> {
-  return addFrame(page, `${EMBED}/element?envId=${ENV_ID}`);
+/** Opens an element with mount(), in a container of its own, and gives its body. */
+export async function mount(page: Page, options: Partial<ElementOptions> = {}): Promise<Locator> {
+  const id = `container-${randomUUID()}`;
+  await page.evaluate(
+    ([name, given]) => {
+      const container = document.createElement('div');
+      container.id = name;
+      document.body.append(container);
+      permit.elements.mount(container, given);
+    },
+    [id, { element: 'people', envId: ENV_ID, ...options }] as const,
+  );
+  return page.frameLocator(`#${id} iframe`).locator('body');
 }
 
 /** Waits until the stand-in has got a request for `route`. */
 export async function received(standIn: StandIn, route: string): Promise<void> {
   await expect.poll(() => standIn.requests).toContain(route);
-}
-
-/** Logs out. logout() resolves at its time limit here, so the page's clock is moved on. */
-export async function logout(page: Page, standIn: StandIn): Promise<Outcome> {
-  const result = call(page, 'logout');
-  await received(standIn, `GET ${LOGOUT}`);
-  await page.clock.fastForward(10_000);
-  return result;
 }
 
 // WebKit partitions cookies from macOS 26 (Darwin 25) on. Playwright's Linux build of it does not,

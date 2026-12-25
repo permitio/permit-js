@@ -1,18 +1,20 @@
 export { permit as default } from '#src/permit';
-export { ApproveError } from '#src/elements';
+export { ApproveError, ElementsError } from '#src/errors';
 export { LoginMethod } from '#src/types';
 export type {
-  ApproveInterface,
+  ApprovedUser,
   ApproveOptions,
+  BearerLogin,
+  CookieLogin,
+  DeploymentOptions,
+  ElementOptions,
   Elements,
-  FoAzInterface,
-  LoginInterface,
+  ElementsErrorCode,
+  FrontendOnlyLogin,
+  HeaderLogin,
   LoginOptions,
-  PermitProxy,
-  Proxy,
-  deleteInterface,
-  getInterface,
-  patchInterface,
-  postInterface,
-  putInterface,
+  LogoutOptions,
+  MountedElement,
+  PermitJs,
+  PrivateBrowserLogin,
 } from '#src/types';

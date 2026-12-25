@@ -1,3 +1,3 @@
 [default.extend-identifiers]
-# This is a published TypeScript interface. Renaming it would break imports.
+# An interface of 0.x. The migration guide and its skill name it for a search.
 FoAzInterface = "FoAzInterface"

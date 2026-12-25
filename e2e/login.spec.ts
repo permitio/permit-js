@@ -1,27 +1,14 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
+import { failure, login, logins, mount, received, test } from '#e2e/fixtures';
 import {
-  addFrame,
-  expectNothingSent,
-  login,
-  logins,
-  logout,
-  notHttp,
-  received,
-  test,
-} from '#e2e/fixtures';
-import {
-  API,
   APP,
   AUTH,
-  EMBED,
   ENV_ID,
   FOREIGN,
   FRONTEND_LOGIN,
-  html,
   json,
   LOGIN_PAGE,
-  LOGOUT,
   redirect,
   refusalPage,
   type Reply,
@@ -29,16 +16,33 @@ import {
 
 const expired = json({ detail: 'Invalid authorization token.' }, 401);
 
-function refused(name: string): object {
-  return { rejected: { name: 'Error', message: `login: ${name} must be an http(s) URL` } };
+/** A redirect that a browser follows with the same method and body. */
+function moved(location: string): Reply {
+  return { status: 307, headers: { location } };
+}
+
+/** Gives the page a `<base>`. */
+async function setBase(page: Page, address: string): Promise<void> {
+  await page.evaluate((href) => {
+    document.head.append(Object.assign(document.createElement('base'), { href }));
+  }, address);
 }
 
 test.beforeEach(({ page }) => page.goto(APP));
 
-test('a cookie login opens the login route in a frame', async ({ page, standIn }) => {
+test('a cookie login opens the login route in a frame, and each login() does', async ({
+  page,
+  standIn,
+}) => {
+  const requests = [`GET ${APP}/login`, `GET ${LOGIN_PAGE}`];
   expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
-  expect(standIn.requests).toEqual([`GET ${APP}/login`, `GET ${LOGIN_PAGE}`]);
+  expect(standIn.requests).toEqual(requests);
   expect(standIn.received[0]?.url.search).toBe('?tenant=east');
+  expect(await page.evaluate(() => permit.elements.isConnected)).toBe(true);
+  await expect(page.locator('iframe')).toHaveCount(0);
+
+  expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
+  expect(standIn.requests).toEqual([...requests, ...requests]);
 });
 
 test('a bearer login sends its token, and a later header login only its headers', async ({
@@ -47,27 +51,39 @@ test('a bearer login sends its token, and a later header login only its headers'
 }) => {
   const [bearer, header] = [logins.bearer(standIn), logins.header(standIn)];
   expect(await login(page, 'bearer', bearer)).toEqual({ value: true });
-  expect(await logout(page, standIn)).toEqual({ value: true });
   expect(await login(page, 'header', header)).toEqual({ value: true });
 
   const requests = [`POST ${APP}/login`, `GET ${LOGIN_PAGE}`];
-  expect(standIn.requests).toEqual([...requests, `GET ${LOGOUT}`, ...requests]);
-  const [first, second] = standIn.received.filter(({ route }) => route === `POST ${APP}/login`);
+  expect(standIn.requests).toEqual([...requests, ...requests]);
+  const [first, firstPage, second] = standIn.received;
   expect(first?.headers.authorization).toBe(`Bearer ${bearer.token}`);
   expect(first?.headers).not.toHaveProperty('x-demo-session');
+  expect(firstPage?.headers).not.toHaveProperty('referer');
   expect(second?.headers).not.toHaveProperty('authorization');
-  expect(second?.headers['x-demo-session']).toBe(header.headers?.['X-Demo-Session']);
+  expect(second?.headers['x-demo-session']).toBe(header.headers['X-Demo-Session']);
   for (const request of [first, second]) {
     expect(JSON.parse(request?.body ?? '')).toEqual({ tenant: 'east' });
   }
 });
 
-test("a login request takes the page's cookies to another origin", async ({ page, standIn }) => {
+test("loginUrl follows the page's <base>, and the page's cookies go with it", async ({
+  page,
+  standIn,
+}) => {
+  await setBase(page, AUTH);
+  standIn.once(`GET ${AUTH}/login`, redirect(standIn.loginAddress('alice', 'east')));
   standIn.once(`POST ${AUTH}/login`, json({ url: standIn.loginAddress('alice', 'east') }));
-  const options = { ...logins.cookie(), loginUrl: `${AUTH}/login`, headers: {} };
-  expect(await login(page, 'header', options)).toEqual({ value: true });
-  expect(standIn.requests).toEqual([`POST ${AUTH}/login`, `GET ${LOGIN_PAGE}`]);
-  expect(standIn.received[0]?.headers.cookie).toMatch(/^app_session=\w+$/u);
+  expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
+  expect(await login(page, 'header', { ...logins.cookie(), headers: {} })).toEqual({ value: true });
+  expect(standIn.requests).toEqual([
+    `GET ${AUTH}/login`,
+    `GET ${LOGIN_PAGE}`,
+    `POST ${AUTH}/login`,
+    `GET ${LOGIN_PAGE}`,
+  ]);
+  for (const request of [standIn.received[0], standIn.received[2]]) {
+    expect(request?.headers.cookie).toMatch(/^app_session=\w+$/u);
+  }
 });
 
 test('a frontendOnly login sends the JWT in the body to Permit', async ({ page, standIn }) => {
@@ -83,76 +99,60 @@ test('a frontendOnly login sends the JWT in the body to Permit', async ({ page, 
   });
 });
 
-test('a private browser login gives the token to the element only', async ({ page, standIn }) => {
-  standIn.on(`GET ${FOREIGN}/`, () =>
-    html("<body><script>onmessage = () => document.body.append('heard')</script>quiet"),
-  );
-  const foreign = await addFrame(page, `${FOREIGN}/`);
-  await expect(foreign).toHaveText('quiet');
-  const elementIframeUrl = `${EMBED}/element?envId=${ENV_ID}&elementsToken=true`;
-  const element = await addFrame(page, elementIframeUrl);
-  await expect(element).toHaveText('waiting for a token');
-  const token = standIn.credential('alice', 'bearer token');
-  const options = { loginUrl: '/element-token', tenant: 'east', token, elementIframeUrl };
-  expect(await login(page, 'supportsPrivateBrowser', options)).toEqual({ value: true });
-  await page.clock.runFor(1000);
-  await expect(element).toHaveText('alice in east');
-  await expect(foreign).toHaveText('quiet');
-  expect(standIn.requests).toEqual([`GET ${FOREIGN}/`, `POST ${APP}/element-token`]);
+test('of two logins at once the second waits for the first, and its user stays', async ({
+  page,
+  standIn,
+}) => {
+  const { promise, resolve } = Promise.withResolvers<Reply>();
+  standIn.once(`GET ${APP}/login`, promise);
+  const first = login(page, 'cookie', logins.cookie());
+  const second = login(page, 'supportsPrivateBrowser', logins.supportsPrivateBrowser(standIn));
+  await received(standIn, `GET ${APP}/login`);
+  // A second login that did not wait would have sent its request before this answer.
+  await page.evaluate(() => fetch('/'));
+  expect(standIn.requests).toEqual([`GET ${APP}/login`]);
+
+  resolve(redirect(standIn.loginAddress('bob', 'west')));
+  expect(await Promise.all([first, second])).toEqual([{ value: true }, { value: true }]);
+  expect(standIn.requests.slice(0, 3)).toEqual([
+    `GET ${APP}/login`,
+    `GET ${LOGIN_PAGE}`,
+    `POST ${APP}/element-token`,
+  ]);
+  await expect(await mount(page)).toHaveText('alice in east');
 });
 
-test('two logins at once share one session', async ({ page, standIn }) => {
-  const attempts = [login(page, 'cookie', logins.cookie()), login(page, 'cookie', logins.cookie())];
-  expect(await Promise.all(attempts)).toEqual([{ value: true }, { value: true }]);
-  expect(standIn.requests).toEqual([`GET ${APP}/login`, `GET ${LOGIN_PAGE}`]);
-});
-
-for (const method of ['cookie', 'frontendOnly'] as const) {
+for (const method of ['cookie', 'bearer', 'header', 'frontendOnly'] as const) {
   test(`a refused ${method} login rejects with Permit's reason`, async ({ page, standIn }) => {
-    const reason = 'User not found: "alice" (100%)';
+    const reason = 'User not found. user_id=alice@example.test';
     const address = refusalPage(reason);
     standIn.once(`GET ${APP}/login`, redirect(address));
-    standIn.once(`POST ${FRONTEND_LOGIN}`, json({ error: reason, redirect_url: address }));
-    const options = { ...logins[method](standIn), trustedOrigins: [EMBED] };
-    expect(await login(page, method, options)).toEqual({ rejected: reason });
+    standIn.once(`POST ${APP}/login`, json({ url: address }));
+    // Only a frontendOnly login has a reason in the answer to its own request, a shorter one.
+    const short = 'User not found';
+    standIn.once(`POST ${FRONTEND_LOGIN}`, json({ error: short, redirect_url: address }));
+    const outcome =
+      method === 'frontendOnly' ? { message: short, status: 200 } : { message: reason };
+    expect(await login(page, method, logins[method](standIn))).toEqual({
+      rejected: { name: 'ElementsError', code: 'USER_NOT_FOUND', ...outcome },
+    });
+    expect(await page.evaluate(() => permit.elements.isConnected)).toBe(false);
   });
 }
 
-test('a login route that fails rejects the login', async ({ page, standIn }) => {
-  standIn.once(`POST ${APP}/login`, json({}, 500));
-  expect(await login(page, 'bearer', logins.bearer(standIn))).toEqual({
-    rejected: { name: 'Error', message: expect.stringContaining('Error while trying to login') },
-  });
-  expect(standIn.requests).toEqual([`POST ${APP}/login`]);
-});
-
-test('a login request without an answer ends after 10 seconds', async ({ page, standIn }) => {
-  standIn.once(`POST ${APP}/login`, 'never');
-  const attempt = login(page, 'bearer', logins.bearer(standIn));
-  await received(standIn, `POST ${APP}/login`);
+test('a login page that never answers ends the login, and the one that waits for it runs', async ({
+  page,
+  standIn,
+}) => {
+  standIn.once(`GET ${LOGIN_PAGE}`, 'never');
+  const attempt = login(page, 'cookie', logins.cookie());
+  const next = login(page, 'cookie', logins.cookie());
+  await received(standIn, `GET ${LOGIN_PAGE}`);
   await page.clock.fastForward(10_000);
-  expect(await attempt).toEqual({
-    rejected: { name: 'Error', message: expect.stringContaining('longer than 10 seconds') },
-  });
+  expect(await attempt).toEqual(failure('TIMEOUT', 'no answer within 10 seconds'));
+  expect(await next).toEqual({ value: true });
+  await expect(page.locator('iframe')).toHaveCount(0);
 });
-
-for (const [name, reply] of Object.entries<Reply>({
-  'never answers': 'never',
-  'refuses its link': expired,
-})) {
-  test(`a login page that ${name} ends the login, and the next one works`, async ({
-    page,
-    standIn,
-  }) => {
-    standIn.once(`GET ${LOGIN_PAGE}`, reply);
-    const attempt = login(page, 'cookie', logins.cookie());
-    await received(standIn, `GET ${LOGIN_PAGE}`);
-    await page.clock.fastForward(10_000);
-    expect(await attempt).toEqual({ rejected: { name: 'Error', message: expect.any(String) } });
-    await expect(page.locator('iframe')).toHaveCount(0);
-    expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
-  });
-}
 
 test('a login page may take 9 seconds to answer', async ({ page, standIn }) => {
   const { promise, resolve } = Promise.withResolvers<Reply>();
@@ -179,29 +179,38 @@ test('a login page without an answer ends the login 3 seconds after it loaded', 
   await page.clock.fastForward(2999);
   await expect(page.locator('iframe')).toHaveCount(1);
   await page.clock.fastForward(1);
-  expect(await attempt).toEqual({
-    rejected: {
-      name: 'Error',
-      message:
-        'The login page gave no answer: the login route did not redirect to ' +
-        "Permit's login address, the login link was used or has expired, or permitApiUrl does " +
-        'not name this deployment.',
-    },
-  });
+  expect(await attempt).toEqual(
+    failure('INVALID_RESPONSE', 'the login link was used or has expired'),
+  );
 });
 
-test("a refused frontendOnly request shows Permit's reason", async ({ page, standIn }) => {
-  standIn.once(`POST ${FRONTEND_LOGIN}`, json({ message: 'The token has expired' }, 400));
-  expect(await login(page, 'frontendOnly', logins.frontendOnly(standIn))).toEqual({
-    rejected: { name: 'Error', message: expect.stringContaining('The token has expired') },
-  });
-});
-
-test('a login while connected warns once', async ({ page, printed }) => {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+for (const [name, change] of [
+  ['the frame', () => document.querySelector('iframe')?.remove()],
+  ['its body', () => document.body.replaceWith(document.createElement('body'))],
+] as const) {
+  test(`a page that removes ${name} ends the login at once`, async ({ page, standIn }) => {
+    standIn.once(`GET ${APP}/login`, 'never');
+    const attempt = login(page, 'cookie', logins.cookie());
+    await received(standIn, `GET ${APP}/login`);
+    await page.evaluate(change);
+    expect(await attempt).toEqual(
+      failure('UNSUPPORTED_ENVIRONMENT', 'The page removed the login frame'),
+    );
     expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
-  }
-  expect(printed).toEqual([expect.stringMatching(/^warning: .*logout\(\)/u)]);
+  });
+}
+
+test('a login frame that the page moves loads again and logs in', async ({ page, standIn }) => {
+  standIn.once(`GET ${APP}/login`, 'never');
+  const attempt = login(page, 'cookie', logins.cookie());
+  await received(standIn, `GET ${APP}/login`);
+  await page.evaluate(() => {
+    const box = document.createElement('div');
+    document.body.append(box);
+    box.append(document.querySelector('iframe') as Node);
+  });
+  expect(await attempt).toEqual({ value: true });
+  expect(standIn.requests).toEqual([`GET ${APP}/login`, `GET ${APP}/login`, `GET ${LOGIN_PAGE}`]);
 });
 
 test('the tenant joins the query of loginUrl, and the rest stays as it is', async ({
@@ -213,58 +222,68 @@ test('the tenant joins the query of loginUrl, and the rest stays as it is', asyn
   expect(standIn.received[0]?.url.search).toBe('?next=a%20b~*&embed&tenant=east');
 });
 
-for (const address of notHttp) {
-  test(`login refuses the address ${address}`, async ({ page, standIn }) => {
-    for (const method of ['cookie', 'bearer', 'header', 'supportsPrivateBrowser'] as const) {
-      const options = { ...logins.cookie(), token: '', headers: {}, elementIframeUrl: '/element' };
-      expect(await login(page, method, { ...options, loginUrl: address })).toEqual(
-        refused('loginUrl'),
-      );
-    }
-    const options = { loginUrl: '/element-token', tenant: 'east', elementIframeUrl: address };
-    expect(await login(page, 'supportsPrivateBrowser', options)).toEqual(
-      refused('elementIframeUrl'),
-    );
-
-    // The address that a login route answers with has the same rule.
+test('login opens no address from an answer that is not of Permit', async ({ page, standIn }) => {
+  const addresses = [
+    // oxlint-disable-next-line no-script-url -- The SDK has to refuse it.
+    'javascript:void 0',
+    'data:text/html,',
+    'about:blank',
+    'https://',
+    '/login?tenant=east',
+    `${FOREIGN}/login`,
+  ];
+  for (const address of addresses) {
     standIn.once(`POST ${APP}/login`, json({ url: address }));
     expect(await login(page, 'bearer', logins.bearer(standIn))).toEqual(
-      refused("the address in the login route's answer"),
+      failure('INVALID_RESPONSE', 'is not the redirect_url of loginAs', 200),
     );
-    standIn.once(`POST ${FRONTEND_LOGIN}`, json({ error: null, redirect_url: address }));
-    expect(await login(page, 'frontendOnly', logins.frontendOnly(standIn))).toEqual(
-      refused("the address in Permit's answer"),
-    );
-    await expect(page.locator('iframe')).toHaveCount(0);
-    expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
-    // The logins with a refused option sent nothing.
-    expect(standIn.requests).toEqual([
-      `POST ${APP}/login`,
-      `POST ${FRONTEND_LOGIN}`,
-      `GET ${APP}/login`,
-      `GET ${LOGIN_PAGE}`,
-    ]);
-  });
-}
-
-test('a login route can answer with a path on the page’s origin', async ({ page, standIn }) => {
-  standIn.once(`POST ${APP}/login`, json({ url: '/login?tenant=east' }));
-  expect(await login(page, 'bearer', logins.bearer(standIn))).toEqual({ value: true });
+  }
+  await expect(page.locator('iframe')).toHaveCount(0);
+  // A request that is still on its way arrives before this login ends.
+  expect(await login(page, 'cookie', logins.cookie())).toEqual({ value: true });
+  expect(standIn.requests).toEqual([
+    ...addresses.map(() => `POST ${APP}/login`),
+    `GET ${APP}/login`,
+    `GET ${LOGIN_PAGE}`,
+  ]);
 });
 
-test('a slash at the end of permitApiUrl is dropped', async ({ page, standIn }) => {
-  const options = { ...logins.frontendOnly(standIn), permitApiUrl: `${API}/` };
-  expect(await login(page, 'frontendOnly', options)).toEqual({ value: true });
-  expect(standIn.requests).toEqual([`POST ${FRONTEND_LOGIN}`, `GET ${LOGIN_PAGE}`]);
+test('a login route may redirect the request, and Permit may not', async ({ page, standIn }) => {
+  standIn.once(`POST ${APP}/login/`, moved('/login'));
+  const options = { ...logins.bearer(standIn), loginUrl: '/login/' };
+  expect(await login(page, 'bearer', options)).toEqual({ value: true });
+
+  standIn.once(`POST ${FRONTEND_LOGIN}`, moved(`${APP}/login`));
+  expect(await login(page, 'frontendOnly', logins.frontendOnly(standIn))).toEqual(
+    failure('REQUEST_FAILED', 'The request got no answer'),
+  );
+  expect(standIn.requests).toEqual([
+    `POST ${APP}/login/`,
+    `POST ${APP}/login`,
+    `GET ${LOGIN_PAGE}`,
+    `POST ${FRONTEND_LOGIN}`,
+  ]);
 });
 
-test('an environment key is refused before a request', async ({ page, standIn }) => {
-  const options = { ...logins.frontendOnly(standIn), envId: 'production' };
-  expect(await login(page, 'frontendOnly', options)).toEqual({
-    rejected: {
-      name: 'Error',
-      message: expect.stringContaining("envId must be the environment's id, not its key"),
-    },
+test("permitApiUrl can be a path of the page's origin that leads to Permit's cloud", async ({
+  page,
+  standIn,
+}) => {
+  const cloud = `https://${ENV_ID}.embed.api.permit.io`;
+  // Playwright answers this address itself, so nothing leaves the machine.
+  await page.route(`${cloud}/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: "<script>parent.postMessage({ success: true }, '*')</script>",
+    }),
+  );
+  // Unlike loginUrl, the path does not follow the page's <base>.
+  await setBase(page, FOREIGN);
+  const route = `POST ${APP}/permit/v2/auth/${ENV_ID}/elements_fe_login_as`;
+  standIn.once(route, json({ redirect_url: `${cloud}/v2/auth/login_elements?token=1` }));
+  const { embedUrl: _, ...options } = logins.frontendOnly(standIn);
+  expect(await login(page, 'frontendOnly', { ...options, permitApiUrl: '/permit' })).toEqual({
+    value: true,
   });
-  await expectNothingSent(page, standIn);
+  expect(standIn.requests).toEqual([route]);
 });

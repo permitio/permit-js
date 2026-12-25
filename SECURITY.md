@@ -3,8 +3,8 @@
 ## Report privately
 
 Use [Report a vulnerability](https://github.com/permitio/permit-js/security/advisories/new)
-to contact the maintainers privately about `@permitio/permit-js`. If that option is
-unavailable, email [support@permit.io](mailto:support@permit.io) to arrange a private report.
+to contact the maintainers privately about the Elements SDK, `@permitio/permit-js`. If that option
+is unavailable, email [support@permit.io](mailto:support@permit.io) to arrange a private report.
 Keep details out of public issues, pull requests and discussions.
 
 Include the SDK version, browser and version, login method, deployment type, and steps to
@@ -20,8 +20,8 @@ you. Please keep the details private until that date.
 
 | Version | Supported |
 | --- | --- |
-| 0.8.x | Yes |
-| < 0.8 | No |
+| 1.x, the latest minor version | Yes |
+| < 1.0 | No |
 
 Fixes go to a new version of the supported line on
 [npm](https://www.npmjs.com/package/@permitio/permit-js). If you use an older version, name it in
@@ -44,15 +44,15 @@ one:
 
 ```sh
 npm audit signatures
-npm view @permitio/permit-js@0.8.0 dist.attestations
+npm view @permitio/permit-js@1.0.0 dist.attestations
 ```
 
 From 0.8.0, the workflow also attests the package archive on GitHub. With the GitHub CLI, check
 that an archive came from it:
 
 ```sh
-npm pack @permitio/permit-js@0.8.0
-gh attestation verify permitio-permit-js-0.8.0.tgz --repo permitio/permit-js \
+npm pack @permitio/permit-js@1.0.0
+gh attestation verify permitio-permit-js-1.0.0.tgz --repo permitio/permit-js \
   --signer-workflow permitio/permit-js/.github/workflows/js_sdk_publish.yaml
 ```
 
@@ -63,8 +63,11 @@ The command fails if the workflow did not attest exactly this file.
 - Keep the Permit API key on your server. This package never needs it.
 - Let your login route decide who the user is from your own session, and check that the user may
   open the requested tenant.
-- List only origins you control in `trustedOrigins`, and set `permitApiUrl` only to your own
-  deployment.
+- Set `permitApiUrl` and `embedUrl` only to a deployment that you control. Credentials go there.
+- Call `logout()` when your user signs out. This package keeps nothing in the browser's storage. It
+  holds the token of a `supportsPrivateBrowser` login in memory until `logout()` or the next login.
+- Set `frame-ancestors` in the Content-Security-Policy of your pages, so that no other site can
+  frame them.
 
 [trusted]: https://docs.npmjs.com/trusted-publishers
 [provenance]: https://docs.npmjs.com/generating-provenance-statements

@@ -6,20 +6,28 @@ import net, { type AddressInfo, type Server, type Socket } from 'node:net';
 // One HTTPS server answers as the customer's app, Permit's API, Permit's elements and a foreign
 // site, by host name. The browser reaches it through a proxy that refuses every other host.
 export const ENV_ID = '0123456789abcdef0123456789abcdef';
+export const OTHER_ENV_ID = 'fedcba9876543210fedcba9876543210';
 export const APP = 'https://app.customer.test';
 export const AUTH = 'https://auth.customer.test';
 export const API = 'https://api.permit.test';
+// The origins that hold the sessions of the two environments.
 export const SESSION = `https://${ENV_ID}.embed.api.permit.test`;
+export const OTHER_SESSION = `https://${OTHER_ENV_ID}.embed.api.permit.test`;
 export const EMBED = 'https://embed.permit.test';
 export const FOREIGN = 'https://foreign.test';
 export const INVITE = randomUUID();
 export const APPROVE = `${SESSION}/v2/auth/${ENV_ID}/user_invites/${INVITE}/approve`;
 export const FRONTEND_LOGIN = `${API}/v2/auth/${ENV_ID}/elements_fe_login_as`;
-export const LOGIN_PAGE = `${SESSION}/v2/auth/login_elements`;
+const LOGIN_PATH = '/v2/auth/login_elements';
+const ME_PATH = '/v2/auth/me';
+/** How an element's token starts. */
+const ELEMENT_TOKEN = 'permit_elements_permit_session_';
+export const LOGIN_PAGE = `${SESSION}${LOGIN_PATH}`;
+/** Permit's page that is always there. The SDK opens it after an empty answer to a logout. */
+export const HEALTHY = `${SESSION}/v2/healthy`;
 export const LOGOUT = `${SESSION}/v2/auth/logout`;
-const ME = `${SESSION}/v2/auth/me`;
 
-export interface Received {
+interface Received {
   /** The method and the address without its query, e.g. `GET https://api.permit.test/path`. */
   route: string;
   url: URL;
@@ -43,7 +51,7 @@ interface Session {
 export interface Resources {
   certificate: { key: string; cert: string };
   /** The customer's app, bundled with the built SDK, by how it loads the SDK. */
-  scripts: Record<'import' | 'require', string>;
+  scripts: Readonly<Record<string, string>>;
 }
 
 export function json(value: unknown, status = 200): Reply {
@@ -70,26 +78,38 @@ export function postingPage(message: object): Reply {
   return html(`<script>parent.postMessage(${JSON.stringify(message)}, '*')</script>`);
 }
 
-/** Permit's page for a refused login. It is not on the origin that holds the session. */
-export function refusalPage(reason: string): string {
-  return `${EMBED}/static/embed_error.html?error=${encodeURIComponent(reason)}`;
+/** A page of Permit that posts `message`, with the policy that Permit gives it. */
+function permitPage(message: object, headers: OutgoingHttpHeaders): Reply {
+  const nonce = randomUUID();
+  return html(
+    `<script nonce="${nonce}">parent.postMessage(${JSON.stringify(message)}, '*')</script>`,
+    { 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'`, ...headers },
+  );
 }
 
-// Shows whose session it has. With elementsToken=true it takes the session from the page, and
-// counts the different tokens it got.
+/** Permit's page for a refused login, with the reason. No origin of a session serves it. */
+export function refusalPage(reason: string): string {
+  return `${EMBED}/static/embed_error.html?error=${reason}`;
+}
+
+// Shows whose session it has in its environment. With elementsToken=true it takes the session from
+// the page, and counts the different tokens it got.
 const ELEMENT = `<p>loading</p><script>
   const state = document.querySelector('p');
+  const query = new URLSearchParams(location.search);
   const show = async (headers) => {
-    const answer = await fetch('${ME}', { credentials: 'include', headers });
+    const me = 'https://' + query.get('envId') + '.embed.api.permit.test${ME_PATH}';
+    const answer = await fetch(me, { credentials: 'include', headers });
     const { actor } = await answer.json();
     state.textContent = answer.ok ? actor.key + ' in ' + actor.tenant_id : 'no session';
   };
-  if (new URLSearchParams(location.search).get('elementsToken') === 'true') {
+  if (query.get('elementsToken') === 'true') {
     const tokens = new Set();
     addEventListener('message', ({ data, origin, source }) => {
       if (source !== parent || data?.type !== 'permitToken') return;
       document.body.dataset.tokens = tokens.add(data.permitToken).size;
-      source.postMessage({ type: 'permitTokenReceived' }, origin);
+      const confirmation = { message: 'TokenReceivedSuccessfully', type: 'permitTokenReceived' };
+      source.postMessage(confirmation, origin);
       show({ authorization: 'Bearer ' + data.permitToken });
     });
     state.textContent = 'waiting for a token';
@@ -100,19 +120,37 @@ export function elementPage(): Reply {
   return html(ELEMENT);
 }
 
+/** A page that shows how many messages it has got, and answers none. */
+export function countingPage(): Reply {
+  return html(
+    "<p>0</p><script>onmessage = () => { document.querySelector('p').textContent++ }</script>",
+  );
+}
+
 const ERROR_PAGE = `<script>
   parent.postMessage({ success: false, error: location.search.split('error=')[1] }, '*');
 </script>`;
 
 const APP_COOKIE = 'Domain=customer.test; Path=/; HttpOnly; Secure';
 const SESSION_COOKIE = 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned';
+/** What Permit says of an approved user besides the key and the email. */
+export const APPROVED = {
+  id: 'user-1',
+  first_name: null,
+  attributes: {},
+  roles: [],
+  associated_tenants: [{ tenant: 'east', roles: [], status: 'pending' }],
+};
+/** The header with which Permit ends the session of the browser that asks for a logout. */
+export const COOKIE_REMOVAL = { 'set-cookie': `permit_session=; Max-Age=0; ${SESSION_COOKIE}` };
 
 // The page that may call `url` from another origin.
 function allowedOrigin(url: string, origin: string | undefined): string | undefined {
   const callers = new Map([
     [APPROVE, origin],
     [FRONTEND_LOGIN, origin],
-    [ME, EMBED],
+    [`${SESSION}${ME_PATH}`, EMBED],
+    [`${OTHER_SESSION}${ME_PATH}`, EMBED],
     [`${AUTH}/login`, APP],
   ]);
   return callers.get(url) === origin ? origin : undefined;
@@ -141,6 +179,8 @@ export class StandIn {
   readonly problems = new Set<string>();
   /** The Content-Security-Policy of the customer's page. */
   policy: string | undefined;
+  /** Whether a logout in a frame gets a page that says so. Without it the answer is empty. */
+  hasLogoutPage = true;
   proxyUrl = '';
 
   private readonly secrets = new Map<string, string>();
@@ -153,22 +193,32 @@ export class StandIn {
   private readonly routes: Map<string, Handler>;
 
   constructor(private readonly resources: Resources) {
+    const environments = [SESSION, OTHER_SESSION];
     this.pages = new Map<string, Handler>([
       [`GET ${APP}/`, ({ url }) => this.customerPage(url)],
       [`GET ${APP}/favicon.ico`, () => ({ status: 204 })],
-      [`GET ${APP}/sdk/import.js`, () => this.script('import')],
-      [`GET ${APP}/sdk/require.js`, () => this.script('require')],
-      [`GET ${EMBED}/element`, elementPage],
+      ...Object.entries(resources.scripts).map(([load, body]): [string, Handler] => [
+        `GET ${APP}/sdk/${load}.js`,
+        () => ({ headers: { 'content-type': 'text/javascript' }, body }),
+      ]),
+      [`GET ${EMBED}/people`, elementPage],
+      [`GET ${EMBED}/audit`, elementPage],
       [`GET ${EMBED}/static/embed_error.html`, () => html(ERROR_PAGE)],
-      [`GET ${ME}`, (request) => this.me(request)],
+      ...environments.map((origin): [string, Handler] => [
+        `GET ${origin}${ME_PATH}`,
+        (request) => this.me(request),
+      ]),
     ]);
     this.routes = new Map<string, Handler>([
       [`GET ${APP}/login`, (request) => this.cookieLogin(request)],
       [`POST ${APP}/login`, (request) => this.requestLogin(request)],
       [`POST ${APP}/element-token`, (request) => this.elementToken(request)],
       [`POST ${FRONTEND_LOGIN}`, (request) => this.frontendLogin(request)],
-      [`GET ${LOGIN_PAGE}`, (request) => this.loginPage(request)],
-      [`GET ${LOGOUT}`, (request) => this.logout(request)],
+      ...environments.flatMap((origin): [string, Handler][] => [
+        [`GET ${origin}${LOGIN_PATH}`, (request) => this.loginPage(request)],
+        [`GET ${origin}/v2/auth/logout`, (request) => this.logout(request)],
+        [`GET ${origin}/v2/healthy`, () => json(true)],
+      ]),
       [`POST ${APPROVE}`, (request) => this.approve(request)],
     ]);
   }
@@ -307,15 +357,11 @@ export class StandIn {
     });
   }
 
-  private script(load: 'import' | 'require'): Reply {
-    return { headers: { 'content-type': 'text/javascript' }, body: this.resources.scripts[load] };
-  }
-
-  /** A one-time login address for `user`, like the ones Permit gives. */
-  loginAddress(user: string, tenant: string): string {
+  /** A one-time login address for `user` in an environment, like the ones Permit gives. */
+  loginAddress(user: string, tenant: string, environment = SESSION): string {
     const link = this.secret('login link');
     this.loginLinks.set(link, { user, tenant });
-    return `${LOGIN_PAGE}?token=${link}`;
+    return `${environment}${LOGIN_PATH}?token=${link}`;
   }
 
   private cookieLogin({ url, headers }: Received): Reply {
@@ -331,24 +377,25 @@ export class StandIn {
     return json({ url: this.loginAddress(user, JSON.parse(body).tenant) });
   }
 
-  /** The answer of the login route that gives an element its token. */
-  elementTokenAnswer(user: string, tenant: string): Reply {
-    const token = this.secret('element token', 'permit_elements_permit_session_');
-    this.sessions.set(token, { user, tenant });
-    return json({ url: token });
-  }
-
+  /** The login route that gives an element its token. */
   private elementToken({ headers, body }: Received): Reply {
     const user = this.users.get(bearer(headers));
     if (user === undefined) return json({}, 401);
-    return this.elementTokenAnswer(user, JSON.parse(body).tenant);
+    const token = this.secret('element token', ELEMENT_TOKEN);
+    this.sessions.set(token, { user, tenant: JSON.parse(body).tenant });
+    return json({ url: token });
   }
 
   private frontendLogin({ body }: Received): Reply {
     const { user_jwt: jwt, tenant_id: tenant } = JSON.parse(body);
     const user = this.users.get(jwt);
     if (user === undefined) return json({ message: 'The token is not valid' }, 400);
-    return json({ error: null, redirect_url: this.loginAddress(user, tenant) });
+    return json({
+      error: null,
+      redirect_url: this.loginAddress(user, tenant),
+      // Permit gives it with every login. This login has no use for it, so it must not show up.
+      element_bearer_token: this.secret('element token', ELEMENT_TOKEN),
+    });
   }
 
   private loginPage({ url }: Received): Reply {
@@ -359,29 +406,26 @@ export class StandIn {
     this.loginLinks.delete(link);
     const id = this.secret('session cookie');
     this.sessions.set(id, session);
-    const nonce = randomUUID();
-    const answer = { message_type: 'loaded', success: true, me: { actor: { env_id: ENV_ID } } };
-    return html(
-      `<script nonce="${nonce}">parent.postMessage(${JSON.stringify(answer)}, '*')</script>`,
-      {
-        'set-cookie': `permit_session=${id}; ${SESSION_COOKIE}`,
-        'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'`,
-      },
+    const me = { actor: { env_id: url.hostname.split('.', 1)[0] } };
+    return permitPage(
+      { message_type: 'loaded', success: true, me },
+      { 'set-cookie': `permit_session=${id}; ${SESSION_COOKIE}` },
     );
   }
 
   private approve({ headers }: Received): Reply {
     const user = this.users.get(bearer(headers));
     if (user === undefined) return json({ detail: 'Invalid token.' }, 401);
-    return json({ key: user, email: `${user}@example.test` });
+    return json({ ...APPROVED, key: user, email: `${user}@example.test` });
   }
 
-  private logout({ headers }: Received): Reply {
+  private logout({ url, headers }: Received): Reply {
     this.sessions.delete(cookie(headers, 'permit_session'));
-    return {
-      status: 204,
-      headers: { 'set-cookie': `permit_session=; Max-Age=0; ${SESSION_COOKIE}` },
-    };
+    const isInFrame =
+      headers['sec-fetch-dest'] === 'iframe' || url.searchParams.get('notify') === '1';
+    return this.hasLogoutPage && isInFrame
+      ? permitPage({ message_type: 'logged_out' }, COOKIE_REMOVAL)
+      : { status: 204, headers: COOKIE_REMOVAL };
   }
 
   private me({ route, headers }: Received): Reply {
@@ -389,6 +433,6 @@ export class StandIn {
     if (headers.origin !== EMBED) this.problems.add(`unexpected request ${route}`);
     const session = this.sessions.get(bearer(headers) || cookie(headers, 'permit_session'));
     if (session === undefined) return json({ detail: 'Invalid authorization token.' }, 401);
-    return json({ actor: { key: session.user, tenant_id: session.tenant, env_id: ENV_ID } });
+    return json({ actor: { key: session.user, tenant_id: session.tenant } });
   }
 }

@@ -12,9 +12,8 @@ export PERMIT_JS_ARCHIVE="$RUNNER_TEMP/permit-js.tgz"
 pnpm pack --ignore-scripts --out "$PERMIT_JS_ARCHIVE"
 pnpm run test:consumer
 pnpm sbom --prod --sbom-format cyclonedx --out "$RUNNER_TEMP/sbom.json"
-# The inventory is empty only when the package has no runtime dependencies.
-jq -e --slurpfile package package.json '(.components | arrays | length > 0) ==
-  ($package[0].dependencies // {} | length > 0)' "$RUNNER_TEMP/sbom.json"
+# The package has no runtime dependencies.
+jq -e '.components == []' "$RUNNER_TEMP/sbom.json"
 
 cd "$RUNNER_TEMP"
 printf 'archive=%s\n' "$(sha256sum permit-js.tgz | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"

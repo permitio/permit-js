@@ -19,11 +19,11 @@ const tests = { numPassedTests: 1, numTotalTests: 1, success: true };
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 /** Runs the script in a package of its own, where pnpm only writes the files that it should. */
-function check({ version = '0.8.0', dependencies, components = [], env = {} }) {
+function check({ version = '0.8.0', components = [], env = {} }) {
   const cwd = mkdtempSync(join(tmpdir(), 'check-sdk-'));
   const read = (file) => readFileSync(join(cwd, file), 'utf8');
   try {
-    const manifest = JSON.stringify({ version, dependencies });
+    const manifest = JSON.stringify({ version });
     writeFileSync(join(cwd, 'package.json'), manifest);
     cpSync('.github/scripts/npm-dist-tag.mjs', join(cwd, '.github/scripts/npm-dist-tag.mjs'));
     writeFileSync(join(cwd, 'pnpm'), pnpm, { mode: 0o755 });
@@ -86,14 +86,12 @@ test('a release that does not fit the committed version stops before the tests',
   }
 });
 
-test('the inventory is empty only for a package without runtime dependencies', () => {
-  const dependencies = { example: '1.0.0' };
-  const components = [{ name: 'example' }];
-  assert.equal(check({ dependencies, components }).status, 0);
-  assert.equal(check({ dependencies: {}, components: [] }).status, 0);
-  assert.notEqual(check({ dependencies, components: [] }).status, 0);
-  assert.notEqual(check({ components }).status, 0);
-  assert.notEqual(check({ components: null }).status, 0);
+test('a runtime dependency, or an inventory without a list of them, stops the script', () => {
+  for (const components of [[{ name: 'example' }], null]) {
+    const { status, output } = check({ components });
+    assert.equal(status, 1);
+    assert.equal(output, '');
+  }
 });
 
 test('a failed or missing test stops the script before the build', () => {

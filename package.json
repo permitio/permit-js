@@ -1,7 +1,7 @@
 {
   "name": "@permitio/permit-js",
-  "version": "0.8.0",
-  "description": "Browser SDK for Permit Elements",
+  "version": "1.0.0",
+  "description": "Elements SDK: log users in to Permit Elements and embed them",
   "keywords": [
     "authorization",
     "elements",
@@ -14,20 +14,19 @@
     "url": "git+https://github.com/permitio/permit-js.git"
   },
   "files": [
-    "dist/index.js",
-    "dist/index.cjs",
-    "dist/index.d.ts",
-    "dist/index.d.cts",
-    "LICENSE",
-    "README.md"
+    "dist",
+    "MIGRATION.md",
+    "skills"
   ],
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "imports": {
     "#package.json": "./package.json",
     "#src/*": "./src/*.ts",
+    "#test/*": "./test/*.ts",
     "#scripts/*.mjs": "./.github/scripts/*.mjs"
   },
   "exports": {
@@ -51,25 +50,36 @@
     "lint": "oxlint --deny-warnings src test e2e vitest.config.ts",
     "format": "oxfmt --write src test e2e *.ts *.json .ox*.json pnpm-workspace.yaml",
     "format:check": "oxfmt --check src test e2e *.ts *.json .ox*.json pnpm-workspace.yaml",
-    "typecheck": "tsc --noEmit && tsc -p e2e",
+    "typecheck": "tsc && tsc -p test && tsc -p e2e",
     "test": "vitest run --coverage",
     "test:consumer": "node test/consumer.mjs",
-    "test:e2e": "playwright test --config e2e"
+    "test:e2e": "playwright test --config e2e",
+    "test:mutation": "node .github/scripts/mutate.mjs",
+    "reference": "pnpm --filter reference run build"
   },
   "devDependencies": {
+    "@arethetypeswrong/core": "0.18.5",
     "@j178/prek": "0.6.1",
     "@playwright/test": "1.66.0",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "22.20.8",
     "@vitest/coverage-v8": "5.1.2",
+    "esbuild": "0.28.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
+    "publint": "0.3.25",
     "tsdown": "0.23.10",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vite": "8.4.3",
     "vitest": "5.1.2",
+    "webpack": "5.114.0",
     "yaml": "2.9.1"
   },
   "tsdown": {
+    "attw": {
+      "profile": "strict"
+    },
     "dts": true,
     "entry": [
       "src/index.ts"
@@ -79,7 +89,21 @@
       "cjs"
     ],
     "platform": "neutral",
-    "target": "es2020"
+    "publint": true,
+    "target": [
+      "es2022",
+      "chrome107",
+      "edge107",
+      "firefox104",
+      "safari16"
+    ]
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "^22.18.0 || ^24.11.0 || >=26.0.0",
+      "onFail": "error"
+    }
   },
   "packageManager": "pnpm@12.29.0"
 }

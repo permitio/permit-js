@@ -2,6 +2,9 @@ version: 2
 updates:
   - package-ecosystem: npm
     directory: /
+    # The API reference needs TypeScript 6 and the SDK uses 7. Dependabot reads them as one
+    # dependency and would move both, so update tools/reference by hand.
+    exclude-paths: ['tools/reference']
     versioning-strategy: increase
     schedule: { interval: weekly, day: monday }
     cooldown: { default-days: 7, semver-major-days: 14 }

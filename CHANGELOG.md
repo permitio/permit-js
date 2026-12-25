@@ -1,7 +1,84 @@
 # Changelog
 
-This log covers the [GitHub releases](https://github.com/permitio/permit-js/releases) of
-`@permitio/permit-js`, and two of the versions that are only on npm: 0.5.4 and 0.5.1.
+This log covers the [GitHub releases](https://github.com/permitio/permit-js/releases) of the
+Elements SDK, `@permitio/permit-js`, and two of the versions that are only on npm: 0.5.4 and 0.5.1.
+
+## [1.0.0](https://github.com/permitio/permit-js/releases/tag/1.0.0) · 2026-12-25
+
+The [migration guide](MIGRATION.md) shows each change with the code before and after. The ids below
+link to its entries. A [skill](skills/permit-js-1-migration/SKILL.md) lets a coding agent do the
+upgrade. Both are in the npm package.
+
+### Before you upgrade
+
+- `login()` logs in each time and replaces the session of the page. While the page was connected, it
+  resolved `true` without a request. [A1](MIGRATION.md#a1--login-always-logs-in)
+- `logout()` resolves `true` only when Permit confirmed that the session ended.
+  [A2](MIGRATION.md#a2--logout-is-true-only-when-permit-confirmed-it),
+  [W4](MIGRATION.md#w4--logout-waits-for-a-message-not-for-a-page)
+- `login()` and `logout()` remove the Elements that `mount()` added. Log in once, then mount all of
+  them. [A3](MIGRATION.md#a3--log-in-once-then-mount-every-element)
+- `login()` rejects with an `ElementsError`, never with a string. `approve()` rejects with one for
+  options it can't use, and `ApproveError` extends it.
+  [E1](MIGRATION.md#e1--login-rejects-with-an-elementserror),
+  [E2](MIGRATION.md#e2--approve-rejects-with-a-code),
+  [T5](MIGRATION.md#t5--the-constructor-of-approveerror)
+- An option that is empty, unknown to the call or of another login method is refused with
+  `INVALID_OPTIONS` before any request.
+  [E3](MIGRATION.md#e3--an-empty-or-unknown-option-is-refused),
+  [T4](MIGRATION.md#t4--each-login-method-has-its-own-options)
+- `envId` is the environment's id in every call, and a cookie login names the tenant once.
+  [A11](MIGRATION.md#a11--envid-is-always-the-environments-id),
+  [A10](MIGRATION.md#a10--a-cookie-login-names-the-tenant-once)
+- Only the addresses of Permit's cloud are built in. Another deployment, a staging one included,
+  passes `permitApiUrl` and `embedUrl`.
+  [C3](MIGRATION.md#c3--another-deployment-passes-both-of-its-addresses)
+- A proxy to Permit's cloud that is not on the site of your page passes
+  `embedUrl: 'https://embed.permit.io'` too.
+  [C5](MIGRATION.md#c5--a-proxy-on-another-host-passes-embedurl-too)
+- The login route of a bearer or header login answers the address that `loginAs` gave.
+  [W2](MIGRATION.md#w2--a-login-route-answers-the-address-that-loginas-gave)
+- The requests of a `frontendOnly` login and of `approve()` follow no redirect, and no longer carry
+  `user_key_claim` and `attributes`.
+  [W3](MIGRATION.md#w3--a-frontendonly-login-and-approve-follow-no-redirect),
+  [W1](MIGRATION.md#w1--requests-no-longer-carry-user_key_claim-and-attributes)
+- The code is ES2022, built for Chrome and Edge 107, Firefox 104, Safari 16 and later. It was
+  ES2020.
+- TypeScript: `LoginOptions` is a union with one type for each login method, `LoginMethod` is an
+  object and no enum, and `approve()` resolves an `ApprovedUser`.
+  [T4](MIGRATION.md#t4--each-login-method-has-its-own-options),
+  [T2](MIGRATION.md#t2--the-type-of-one-login-method),
+  [T3](MIGRATION.md#t3--approve-resolves-an-approveduser)
+
+### Removed
+
+- `elementIframeUrl`: use `mount()`. [A6](MIGRATION.md#a6--elementiframeurl-becomes-mount)
+- `trustedOrigins`: use `embedUrl`. [A7](MIGRATION.md#a7--trustedorigins-becomes-embedurl)
+- `logout(url)`: use `logout({ envId })`. [A5](MIGRATION.md#a5--logouturl-becomes-logout-envid-)
+- `userKeyClaim`, `user_key_claim` and `attributes`.
+  [A8](MIGRATION.md#a8--userkeyclaim-user_key_claim-and-attributes-are-removed)
+- `permit.proxy` and its types. [A9](MIGRATION.md#a9--permitproxy-is-removed)
+- `window._permit`, `permit.default`, `permit.LoginMethod` and `permit.ApproveError`.
+  [C1](MIGRATION.md#c1--window_permit-is-gone), [C2](MIGRATION.md#c2--permitdefault-is-gone)
+- The type names `LoginInterface` and `ApproveInterface`. [T1](MIGRATION.md#t1--type-names)
+- Members of `permit.elements` that were never in the types, such as `me` and `isDev`.
+  [A12](MIGRATION.md#a12--undocumented-members-are-gone)
+
+### Added
+
+- `mount()` shows an Element in a container of your page. After a `supportsPrivateBrowser` login it
+  hands the Element its token each time its iframe loads.
+- `elementUrl()` gives the address of an Element, for an iframe that you render yourself.
+- `logout({ envId })` ends a session after a reload of the page.
+  [A2](MIGRATION.md#a2--logout-is-true-only-when-permit-confirmed-it)
+- `isConnected` is in the types, and is also `true` after a `supportsPrivateBrowser` login.
+  [A4](MIGRATION.md#a4--isconnected-covers-every-login-method-and-is-read-only)
+- An [API reference](https://permitio.github.io/permit-js/).
+
+### Changed
+
+- `login()` rejects at once when the page removes its hidden iframe. It waited for its time limit.
+  [E1](MIGRATION.md#e1--login-rejects-with-an-elementserror)
 
 ## [0.8.0](https://github.com/permitio/permit-js/releases/tag/0.8.0) · 2026-12-25
 
@@ -69,7 +146,7 @@ This log covers the [GitHub releases](https://github.com/permitio/permit-js/rele
 ### Deprecated
 
 1.0 removes these. Each writes one console warning per page when you use it. The
-[README](README.md#deprecated-in-080-removed-in-10) says what to do instead.
+[migration guide](MIGRATION.md) says what to do instead.
 
 - `permit.proxy`
 - `userKeyClaim` in `login()`

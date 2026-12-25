@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 const ci = Boolean(process.env['CI']);
 
 export default defineConfig({
+  testIgnore: 'old-versions/**',
   forbidOnly: ci,
   fullyParallel: true,
   workers: 3,

@@ -3,6 +3,5 @@
   "printWidth": 100,
   "singleQuote": true,
   "trailingComma": "all",
-  "semi": true,
-  "ignorePatterns": ["dist/**", "coverage/**", "node_modules/**", "pnpm-lock.yaml"]
+  "semi": true
 }

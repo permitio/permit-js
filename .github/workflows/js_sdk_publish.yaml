@@ -1,4 +1,4 @@
-name: Publish the JavaScript SDK
+name: Publish the Elements SDK
 
 on:
   release:
@@ -57,7 +57,7 @@ jobs:
           npm_config_ignore_scripts: 'true'
         with:
           run_install: false
-      - name: Audit the full lockfile and a clean runtime resolution
+      - name: Audit the lockfile
         run: node .github/scripts/audit.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm exec prek run --all-files --show-diff-on-failure

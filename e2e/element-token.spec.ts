@@ -1,47 +1,32 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { addFrame, call, login, received, test } from '#e2e/fixtures';
+import { addFrame, call, failure, login, logins, mount, received, test } from '#e2e/fixtures';
 import {
   APP,
+  countingPage,
   elementPage,
   EMBED,
   ENV_ID,
   FOREIGN,
-  html,
+  json,
   redirect,
   type Reply,
+  SESSION,
   type StandIn,
 } from '#e2e/stand-in';
 
-// A supportsPrivateBrowser login gives the session to an element as a token, in a message.
+// After a supportsPrivateBrowser login, mount() gives the session to the element as a token, in a
+// message.
 const LOGIN = `POST ${APP}/element-token`;
+const PEOPLE = `${EMBED}/people?envId=${ENV_ID}&elementsToken=true`;
 const MINUTE = 60_000;
-// An element whose page a test can hold back.
-const SLOW_ELEMENT = `${EMBED}/slow-element?envId=${ENV_ID}&elementsToken=true`;
 
 test.beforeEach(({ page }) => page.goto(APP));
 
-function elementUrl(name = 'people'): string {
-  return `${EMBED}/element?envId=${ENV_ID}&name=${name}&elementsToken=true`;
-}
-
-interface Login {
-  standIn: StandIn;
-  user?: string;
-  tenant?: string;
-  elementIframeUrl?: string;
-}
-
-/** Logs in to the tenant for one element. */
-function logIn(page: Page, options: Login): ReturnType<typeof login> {
-  const { standIn, user = 'alice', tenant = 'east', elementIframeUrl = elementUrl() } = options;
+async function logIn(page: Page, standIn: StandIn, user = 'alice', tenant = 'east'): Promise<void> {
   const token = standIn.credential(user, 'bearer token');
-  return login(page, 'supportsPrivateBrowser', {
-    loginUrl: '/element-token',
-    tenant,
-    token,
-    elementIframeUrl,
-  });
+  const options = { ...logins.supportsPrivateBrowser(standIn), token, tenant };
+  expect(await login(page, 'supportsPrivateBrowser', options)).toEqual({ value: true });
 }
 
 /** Checks that `element` got one token, and that it is the one of `session`. */
@@ -50,80 +35,94 @@ async function hasOnly(element: Locator, session: string): Promise<void> {
   await expect(element).toHaveAttribute('data-tokens', '1');
 }
 
-/** Adds an element that is ready to take a token. */
-async function openReadyElement(page: Page, url = elementUrl()): Promise<Locator> {
-  const element = await addFrame(page, url);
-  await expect(element).toHaveText('waiting for a token');
-  return element;
+/** Holds back the page of the element `slow` until the result is called with it. */
+function holdBack(standIn: StandIn): (reply: Reply) => void {
+  const { promise, resolve } = Promise.withResolvers<Reply>();
+  standIn.once(`GET ${EMBED}/slow`, promise);
+  return resolve;
 }
 
-for (const order of ['together', 'in turn'] as const) {
-  test(`two elements get a token each from two logins ${order}`, async ({ page, standIn }) => {
-    const [people, audit] = [elementUrl('people'), elementUrl('audit')];
-    const elements = [await openReadyElement(page, people), await openReadyElement(page, audit)];
-    const logins = [people, audit].map(
-      (elementIframeUrl) => () => logIn(page, { standIn, elementIframeUrl }),
-    );
-    if (order === 'together') {
-      expect(await Promise.all(logins.map((start) => start()))).toEqual([
-        { value: true },
-        { value: true },
-      ]);
-    } else {
-      for (const start of logins) expect(await start()).toEqual({ value: true });
-    }
-    await page.clock.runFor(1000);
-    for (const element of elements) await hasOnly(element, 'alice in east');
-  });
-}
-
-test('an element that is mounted minutes after the login gets its token', async ({
+test('every element gets the token of the one login, also minutes later', async ({
   page,
   standIn,
   printed,
 }) => {
-  expect(await logIn(page, { standIn })).toEqual({ value: true });
+  await logIn(page, standIn);
+  expect(await page.evaluate(() => permit.elements.isConnected)).toBe(true);
+  await hasOnly(await mount(page), 'alice in east');
+  await expect(page.locator('iframe')).toHaveAttribute('src', PEOPLE);
   await page.clock.runFor(5 * MINUTE);
-  const element = await openReadyElement(page);
-  await page.clock.runFor(2000);
-  await hasOnly(element, 'alice in east');
-  // The search said once that it had not found the element yet.
-  expect(printed).toEqual([expect.stringMatching(/^warning: .*elementIframeUrl/u)]);
+  await hasOnly(await mount(page, { element: 'audit' }), 'alice in east');
+  expect(standIn.requests).toEqual([LOGIN]);
+  expect(printed).toEqual([]);
 });
 
-test('an element that loads slowly gets its token', async ({ page, standIn }) => {
-  const { promise, resolve } = Promise.withResolvers<Reply>();
-  standIn.once(`GET ${EMBED}/slow-element`, promise);
-  const element = await addFrame(page, SLOW_ELEMENT);
-  await received(standIn, `GET ${EMBED}/slow-element`);
-  expect(await logIn(page, { standIn, elementIframeUrl: SLOW_ELEMENT })).toEqual({ value: true });
-  await page.clock.runFor(25_000);
-
-  resolve(elementPage());
-  await expect(element).toHaveText('waiting for a token');
-  await page.clock.runFor(400);
-  await hasOnly(element, 'alice in east');
-});
-
-test('a page of another origin in the iframe of an element gets no token', async ({
+test('no other frame gets the token, not even one with the address of the element', async ({
   page,
   standIn,
 }) => {
-  standIn.on(`GET ${EMBED}/moved`, () => redirect(`${FOREIGN}/moved`));
-  standIn.on(`GET ${FOREIGN}/moved`, () =>
-    html(
-      '<p>nothing</p><script>onmessage = ({ data }) => { document.body.append(data.type) }</script>',
-    ),
+  await logIn(page, standIn);
+  const same = await addFrame(page, PEOPLE);
+  await expect(same).toHaveText('waiting for a token');
+  const others = await Promise.all(
+    [EMBED, SESSION, FOREIGN].map((origin) => {
+      standIn.on(`GET ${origin}/count`, countingPage);
+      return addFrame(page, `${origin}/count`);
+    }),
   );
-  const elementIframeUrl = `${EMBED}/moved`;
-  const frame = await addFrame(page, elementIframeUrl);
-  await expect(frame).toHaveText('nothing');
-  expect(await logIn(page, { standIn, elementIframeUrl })).toEqual({ value: true });
-  await page.clock.runFor(5000);
-  await page.evaluate(() => {
-    document.querySelector('iframe')?.contentWindow?.postMessage({ type: ', then the end' }, '*');
+  for (const other of others) await expect(other).toHaveText('0');
+
+  await hasOnly(await mount(page), 'alice in east');
+  await page.clock.runFor(MINUTE);
+  await expect(same).toHaveText('waiting for a token');
+  for (const other of others) await expect(other).toHaveText('0');
+});
+
+for (const [name, origin] of [
+  ['a foreign site', FOREIGN],
+  ['another host of Permit', SESSION],
+] as const) {
+  test(`the token is posted to the origin of the element, not to ${name} in its frame`, async ({
+    page,
+    standIn,
+    printed,
+  }) => {
+    standIn.on(`GET ${origin}/count`, countingPage);
+    standIn.on(`GET ${EMBED}/moved`, () => redirect(`${origin}/count`));
+    await logIn(page, standIn);
+    const element = await mount(page, { element: 'moved' });
+    await expect(element).toHaveText('0');
+    await page.clock.runFor(MINUTE);
+    await expect(element).toHaveText('0');
+    // The SDK did post it, each time for the origin that the frame has left.
+    expect(printed).toContainEqual(expect.stringMatching(/^error: .*did not confirm/u));
+
+    // The same frame gets the token as soon as it is back at the element.
+    await page.locator('iframe').evaluate((frame, src) => Object.assign(frame, { src }), PEOPLE);
+    await hasOnly(element, 'alice in east');
   });
-  await expect(frame).toHaveText('nothing, then the end');
+}
+
+test('an element that loads slowly gets its token', async ({ page, standIn }) => {
+  const release = holdBack(standIn);
+  await logIn(page, standIn);
+  const element = await mount(page, { element: 'slow' });
+  await received(standIn, `GET ${EMBED}/slow`);
+  await page.clock.runFor(MINUTE);
+  release(elementPage());
+  await hasOnly(element, 'alice in east');
+});
+
+test('an element gets its token when its container joins the page', async ({ page, standIn }) => {
+  await logIn(page, standIn);
+  const container = await page.evaluateHandle((envId) => {
+    const box = document.createElement('div');
+    permit.elements.mount(box, { element: 'people', envId });
+    return box;
+  }, ENV_ID);
+  await page.clock.runFor(MINUTE);
+  await container.evaluate((box) => document.body.append(box));
+  await hasOnly(page.frameLocator('iframe').locator('body'), 'alice in east');
 });
 
 test('an element that does not confirm its token gets it for 30 seconds', async ({
@@ -131,222 +130,125 @@ test('an element that does not confirm its token gets it for 30 seconds', async 
   standIn,
   printed,
 }) => {
-  standIn.on(`GET ${EMBED}/silent`, () =>
-    html(
-      "<p>0</p><script>onmessage = () => { document.querySelector('p').textContent++ }</script>",
-    ),
-  );
-  const elementIframeUrl = `${EMBED}/silent`;
-  const element = await addFrame(page, elementIframeUrl);
-  await expect(element).toHaveText('0');
-  expect(await logIn(page, { standIn, elementIframeUrl })).toEqual({ value: true });
+  standIn.on(`GET ${EMBED}/silent`, countingPage);
+  await logIn(page, standIn);
+  const element = await mount(page, { element: 'silent' });
+  await expect(element).toHaveText('1');
   await page.clock.runFor(29_600);
-  await expect(element).toHaveText('74');
+  await expect(element).toHaveText('75');
   expect(printed).toEqual([]);
   await page.clock.runFor(MINUTE);
   await expect(element).toHaveText('75');
   expect(printed).toEqual([expect.stringMatching(/^error: .*did not confirm/u)]);
 });
 
-for (const cleanup of ['nothing else', 'a logout'] as const) {
-  // An effect of React runs twice in StrictMode, with its cleanup in between.
-  test(`an effect that runs twice, with ${cleanup} between, gives the element its token`, async ({
-    page,
-    standIn,
-  }) => {
-    const elementIframeUrl = elementUrl();
-    const first = logIn(page, { standIn });
-    await addFrame(page, elementIframeUrl);
-    await page.locator('iframe').evaluate((frame) => frame.remove());
-    const signedOut = cleanup === 'a logout' ? call(page, 'logout') : undefined;
-    const second = logIn(page, { standIn });
-    const element = await openReadyElement(page);
-    expect(await Promise.all([first, second])).toEqual([{ value: true }, { value: true }]);
-    if (signedOut !== undefined) expect(await signedOut).toEqual({ value: false });
-    await page.clock.runFor(2000);
+for (const [name, change] of [
+  [
+    'reloads',
+    (frame: HTMLIFrameElement) => {
+      frame.setAttribute('src', frame.src);
+    },
+  ],
+  [
+    'moves in the page',
+    (frame: HTMLIFrameElement) => {
+      const box = document.createElement('div');
+      frame.after(box);
+      box.append(frame);
+    },
+  ],
+] as const) {
+  test(`an element that ${name} gets the token again`, async ({ page, standIn }) => {
+    await logIn(page, standIn);
+    const element = await mount(page);
+    await hasOnly(element, 'alice in east');
+    // Its new page has no mark, and counts its tokens from zero.
+    await element.evaluate((body) => Object.assign(body.dataset, { old: '' }));
+    await page.locator('iframe').evaluate(change);
+    await expect(element).not.toHaveAttribute('data-old');
     await hasOnly(element, 'alice in east');
   });
 }
 
-for (const [state, gap] of [
-  ['is ready', 100],
-  ['is still loading', 500],
-  ['comes later', 5000],
-] as const) {
+test('an unmounted element gets nothing more, even when the page adds it again', async ({
+  page,
+  standIn,
+}) => {
+  standIn.on(`GET ${EMBED}/silent`, countingPage);
+  await logIn(page, standIn);
+  const mounted = await page.evaluateHandle(
+    (envId) => permit.elements.mount(document.body, { element: 'silent', envId }),
+    ENV_ID,
+  );
+  const element = page.frameLocator('iframe').locator('body');
+  await expect(element).toHaveText('1');
+
+  await mounted.evaluate(({ unmount }) => unmount());
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await mounted.evaluate(({ iframe }) => document.body.append(iframe));
+  await expect(element).toHaveText('0');
+  await page.clock.runFor(MINUTE);
+  await expect(element).toHaveText('0');
+});
+
+for (const state of ['has its token', 'still waits for its token', 'is still loading'] as const) {
   for (const between of ['right after the first', 'after a logout'] as const) {
-    test(`an element that ${state} gets only the token of the next login, ${between}`, async ({
+    test(`an element that ${state} is gone at the next login, ${between}`, async ({
       page,
       standIn,
     }) => {
-      const { promise, resolve } = Promise.withResolvers<Reply>();
-      standIn.once(`GET ${EMBED}/slow-element`, promise);
-      if (state !== 'is still loading') resolve(elementPage());
-      const early = state === 'comes later' ? undefined : await addFrame(page, SLOW_ELEMENT);
-      if (state === 'is ready') await expect(early as Locator).toHaveText('waiting for a token');
+      const release = holdBack(standIn);
+      await logIn(page, standIn);
+      const first = await mount(page, { element: 'slow' });
+      await received(standIn, `GET ${EMBED}/slow`);
+      if (state === 'has its token') {
+        release(elementPage());
+        await hasOnly(first, 'alice in east');
+      } else if (state === 'still waits for its token') {
+        release(countingPage());
+        await expect(first).toHaveText('1');
+      }
 
-      const alice = { standIn, elementIframeUrl: SLOW_ELEMENT };
-      expect(await logIn(page, alice)).toEqual({ value: true });
-      await page.clock.runFor(gap);
       if (between === 'after a logout') {
         expect(await call(page, 'logout')).toEqual({ value: false });
       }
-      const bob = { ...alice, user: 'bob', tenant: 'west' };
-      expect(await logIn(page, bob)).toEqual({ value: true });
-      await page.clock.runFor(3000);
-
-      resolve(elementPage());
-      const element = early ?? (await addFrame(page, SLOW_ELEMENT));
-      await expect(element).toHaveText(/^(waiting for a token|bob in west)$/u);
-      await page.clock.runFor(5000);
-      await hasOnly(element, 'bob in west');
+      await logIn(page, standIn, 'bob', 'west');
+      await expect(page.locator('iframe')).toHaveCount(0);
+      release(elementPage());
+      standIn.on(`GET ${EMBED}/slow`, elementPage);
+      const second = await mount(page, { element: 'slow' });
+      await page.clock.runFor(MINUTE);
+      await hasOnly(second, 'bob in west');
     });
   }
 }
 
-test('a login for the element replaces the one before while its request still runs', async ({
+test('after a logout or a refused login there is no element, and none can be mounted', async ({
   page,
   standIn,
 }) => {
-  const element = await openReadyElement(page);
-  expect(await logIn(page, { standIn })).toEqual({ value: true });
-  const { promise, resolve } = Promise.withResolvers<Reply>();
-  standIn.once(LOGIN, promise);
-  const next = logIn(page, { standIn });
-  await expect.poll(() => standIn.requests).toEqual([LOGIN, LOGIN]);
-  await page.clock.runFor(5000);
-  resolve(standIn.elementTokenAnswer('bob', 'west'));
-  expect(await next).toEqual({ value: true });
-  await page.clock.runFor(1000);
-  await hasOnly(element, 'bob in west');
-});
-
-test('a confirmation counts only for a token that was sent before it', async ({
-  page,
-  standIn,
-}) => {
-  // This element confirms its first token only when the page asks for it.
-  standIn.on(`GET ${EMBED}/late`, () =>
-    html(`<p>0</p><script>
-      const count = document.querySelector('p');
-      onmessage = ({ data, source, origin }) => {
-        if (data.type === 'permitToken') count.textContent++;
-        if (data !== 'confirm' && count.textContent === '1') return;
-        source.postMessage({ type: 'permitTokenReceived' }, origin);
-      };
-    </script>`),
-  );
-  const elementIframeUrl = `${EMBED}/late`;
-  const element = await addFrame(page, elementIframeUrl);
-  await expect(element).toHaveText('0');
-  expect(await logIn(page, { standIn, elementIframeUrl })).toEqual({ value: true });
-  await page.clock.runFor(400);
-  await expect(element).toHaveText('1');
-
-  expect(await logIn(page, { standIn, elementIframeUrl })).toEqual({ value: true });
-  await page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        addEventListener('message', resolve, { once: true });
-        document.querySelector('iframe')?.contentWindow?.postMessage('confirm', '*');
-      }),
-  );
-  await page.clock.runFor(400);
-  await expect(element).toHaveText('2');
-  await page.clock.runFor(MINUTE);
-  await expect(element).toHaveText('2');
-});
-
-for (const [name, count] of [
-  ['the element', 1],
-  ['every element', 2],
-] as const) {
-  test(`logout ends the login of ${name}, and the next login gives a token again`, async ({
-    page,
-    standIn,
-  }) => {
-    const urls = ['people', 'audit'].slice(0, count).map((element) => elementUrl(element));
-    for (const elementIframeUrl of urls) {
-      expect(await logIn(page, { standIn, elementIframeUrl })).toEqual({ value: true });
-    }
-    expect(await call(page, 'logout')).toEqual({ value: false });
-    const elements: Locator[] = [];
-    for (const url of urls) elements.push(await openReadyElement(page, url));
-    await page.clock.runFor(MINUTE);
-    for (const element of elements) await expect(element).toHaveText('waiting for a token');
-
-    const bob = { standIn, user: 'bob', tenant: 'west' };
-    for (const elementIframeUrl of urls) {
-      expect(await logIn(page, { ...bob, elementIframeUrl })).toEqual({ value: true });
-    }
-    await page.clock.runFor(1000);
-    for (const element of elements) await hasOnly(element, 'bob in west');
-  });
-}
-
-test('with a logout between them, two logins for different elements are separate', async ({
-  page,
-  standIn,
-}) => {
-  const [people, audit] = [elementUrl('people'), elementUrl('audit')];
-  expect(await logIn(page, { standIn, elementIframeUrl: people })).toEqual({ value: true });
+  await logIn(page, standIn);
+  await hasOnly(await mount(page), 'alice in east');
   expect(await call(page, 'logout')).toEqual({ value: false });
-  const bob = { standIn, user: 'bob', tenant: 'west', elementIframeUrl: audit };
-  expect(await logIn(page, bob)).toEqual({ value: true });
-  const elements = [await openReadyElement(page, people), await openReadyElement(page, audit)];
-  await page.clock.runFor(MINUTE);
-  await hasOnly(elements[1] as Locator, 'bob in west');
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await expect(mount(page)).rejects.toThrow('nobody is logged in on this page');
 
-  expect(await logIn(page, { ...bob, elementIframeUrl: people })).toEqual({ value: true });
-  await page.clock.runFor(1000);
-  for (const element of elements) await hasOnly(element, 'bob in west');
+  await logIn(page, standIn);
+  await hasOnly(await mount(page), 'alice in east');
+  standIn.once(LOGIN, json({}, 403));
+  const options = logins.supportsPrivateBrowser(standIn);
+  expect(await login(page, 'supportsPrivateBrowser', options)).toEqual(
+    failure('LOGIN_REFUSED', 'status 403', 403),
+  );
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await expect(mount(page)).rejects.toThrow('nobody is logged in on this page');
+  expect(standIn.requests).toEqual([LOGIN, LOGIN, LOGIN]);
 });
 
-test('logout ends a login that still waits for its token', async ({ page, standIn }) => {
-  const element = await openReadyElement(page);
-  const { promise, resolve } = Promise.withResolvers<Reply>();
-  standIn.once(LOGIN, promise);
-  const running = logIn(page, { standIn });
-  await received(standIn, LOGIN);
-  const signedOut = call(page, 'logout');
-  // The logout is waiting for the login once a call after it has run in the page.
-  await page.evaluate(() => 0);
-  resolve(standIn.elementTokenAnswer('alice', 'east'));
-  expect(await running).toEqual({ value: true });
-  expect(await signedOut).toEqual({ value: false });
-  await page.clock.runFor(MINUTE);
-  await expect(element).toHaveText('waiting for a token');
-
-  expect(await logIn(page, { standIn, user: 'bob', tenant: 'west' })).toEqual({ value: true });
-  await page.clock.runFor(1000);
-  await hasOnly(element, 'bob in west');
-});
-
-test('logout ends every login that was called before it', async ({ page, standIn }) => {
-  const [people, audit] = [elementUrl('people'), elementUrl('audit')];
-  const elements = [await openReadyElement(page, people), await openReadyElement(page, audit)];
-  const [first, second] = [Promise.withResolvers<Reply>(), Promise.withResolvers<Reply>()];
-  // The last answer that is set here is the first one that is given.
-  standIn.once(LOGIN, second.promise);
-  standIn.once(LOGIN, first.promise);
-  const running = logIn(page, { standIn, elementIframeUrl: people });
-  const waiting = logIn(page, { standIn, elementIframeUrl: audit });
-  const signedOut = call(page, 'logout');
-  // Both calls wait for the first login once a call after them has run in the page.
-  await page.evaluate(() => 0);
-
-  first.resolve(standIn.elementTokenAnswer('alice', 'east'));
-  expect(await running).toEqual({ value: true });
-  await page.clock.runFor(5000);
-  for (const element of elements) await expect(element).toHaveText('waiting for a token');
-
-  second.resolve(standIn.elementTokenAnswer('alice', 'east'));
-  expect(await waiting).toEqual({ value: true });
-  expect(await signedOut).toEqual({ value: false });
-  await page.clock.runFor(MINUTE);
-  for (const element of elements) await expect(element).toHaveText('waiting for a token');
-
-  const bob = { standIn, user: 'bob', tenant: 'west', elementIframeUrl: people };
-  expect(await logIn(page, bob)).toEqual({ value: true });
-  await page.clock.runFor(1000);
-  await hasOnly(elements[0] as Locator, 'bob in west');
+test('an element that is mounted before the login is gone after it', async ({ page, standIn }) => {
+  // Before any login in this page, an element looks for the cookie of an earlier one.
+  await expect(await mount(page, { embedUrl: EMBED })).toHaveText('no session');
+  await logIn(page, standIn);
+  await expect(page.locator('iframe')).toHaveCount(0);
+  await hasOnly(await mount(page), 'alice in east');
 });

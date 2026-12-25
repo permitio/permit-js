@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 
-import { approve, login, logins, received, test } from '#e2e/fixtures';
-import { APP, APPROVE, json, type Reply } from '#e2e/stand-in';
+import { approve, received, test } from '#e2e/fixtures';
+import { APP, APPROVE, APPROVED, json, redirect, type Reply } from '#e2e/stand-in';
 
 const route = `POST ${APPROVE}`;
 
@@ -9,41 +9,48 @@ test.beforeEach(({ page }) => page.goto(APP));
 
 test('approve sends the token to Permit and gives its answer', async ({ page, standIn }) => {
   expect(await approve(page, standIn)).toEqual({
-    value: { key: 'alice', email: 'alice@example.test' },
+    value: { ...APPROVED, key: 'alice', email: 'alice@example.test' },
   });
   expect(standIn.requests).toEqual([route]);
-  expect(JSON.parse(standIn.received[0]?.body ?? '')).toMatchObject({
-    email: 'alice@example.test',
-  });
+  expect(JSON.parse(standIn.received[0]?.body ?? '')).toEqual({ email: 'alice@example.test' });
 });
 
 test('a refused approve rejects with the status and the reason', async ({ page, standIn }) => {
-  for (const status of [400, 401, 403, 404, 422]) {
-    const detail = `The reason for ${status}`;
-    standIn.once(route, json({ detail }, status));
-    expect(await approve(page, standIn)).toEqual({
-      rejected: { name: 'ApproveError', message: expect.stringContaining(detail), status, detail },
-    });
-  }
-  expect(standIn.requests).toHaveLength(5);
+  const detail = 'This token cannot approve this invite';
+  standIn.once(route, json({ detail }, 403));
+  expect(await approve(page, standIn)).toEqual({
+    rejected: {
+      name: 'ApproveError',
+      code: 'APPROVE_REFUSED',
+      message: detail,
+      status: 403,
+      detail,
+    },
+  });
 });
 
-const unanswered = {
-  rejected: { name: 'ApproveError', message: 'Error while trying to approve invite' },
-};
+/** The outcome of an approve() that got no whole answer, so it has no status. */
+function unanswered(code: string): object {
+  return { rejected: { name: 'ApproveError', code, message: expect.any(String) } };
+}
 
-test('a lost connection rejects approve at once, without a status', async ({ page, standIn }) => {
-  standIn.once(route, 'drop');
-  expect(await approve(page, standIn)).toEqual(unanswered);
-  expect(standIn.requests).toEqual([route]);
-});
+for (const [name, reply] of [
+  ['a lost connection', 'drop'],
+  ['a redirect', redirect(`${APP}/login`)],
+] as const) {
+  test(`${name} rejects approve at once, without a status`, async ({ page, standIn }) => {
+    standIn.once(route, reply);
+    expect(await approve(page, standIn)).toEqual(unanswered('REQUEST_FAILED'));
+    expect(standIn.requests).toEqual([route]);
+  });
+}
 
 test('approve ends after 10 seconds without an answer', async ({ page, standIn }) => {
   standIn.once(route, 'never');
   const attempt = approve(page, standIn);
   await received(standIn, route);
   await page.clock.fastForward(10_000);
-  expect(await attempt).toEqual(unanswered);
+  expect(await attempt).toEqual(unanswered('TIMEOUT'));
   expect(standIn.requests).toEqual([route]);
 });
 
@@ -54,18 +61,5 @@ test('approve ends after 10 seconds when the answer stops halfway', async ({ pag
   const attempt = approve(page, standIn);
   await headers;
   await page.clock.fastForward(10_000);
-  expect(await attempt).toEqual(unanswered);
-});
-
-test('the SDK sends JSON and asks for JSON', async ({ page, standIn }) => {
-  await approve(page, standIn);
-  await login(page, 'bearer', logins.bearer(standIn));
-  const requests = standIn.received.filter(({ route: sent }) => sent.startsWith('POST'));
-  expect(requests).toHaveLength(2);
-  for (const { headers } of requests) {
-    expect(headers).toMatchObject({
-      accept: 'application/json',
-      'content-type': 'application/json',
-    });
-  }
+  expect(await attempt).toEqual(unanswered('TIMEOUT'));
 });

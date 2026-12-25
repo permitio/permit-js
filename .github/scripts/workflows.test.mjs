@@ -18,6 +18,7 @@ const workflows = Object.fromEntries(
 );
 const ci = workflows['ci.yml'];
 const release = workflows['js_sdk_publish.yaml'];
+const reference = workflows['reference.yml'];
 const { CI: gate } = ci.jobs;
 
 test('every PR job belongs to one aggregate check, including stacked PRs', () => {
@@ -151,10 +152,11 @@ test('OIDC is confined to publishing a checked artifact after release approval',
     for (const job of Object.values(workflow.jobs)) {
       assert.equal(job['runs-on'], 'ubuntu-24.04');
       assert.ok(job['timeout-minutes'] > 0);
-      if (job !== publish) assert.equal(job.permissions?.['id-token'], undefined);
       for (const step of job.steps) {
         if (step.uses?.startsWith('actions/checkout@')) {
           assert.equal(step.with['persist-credentials'], false);
+          // Only the commit of the run was checked, so nothing else may be built.
+          assert.equal(step.with.ref, undefined);
         }
         if (step.uses?.startsWith('actions/setup-node@')) {
           assert.equal(step.with['package-manager-cache'], false);
@@ -162,6 +164,27 @@ test('OIDC is confined to publishing a checked artifact after release approval',
       }
     }
   }
+});
+
+test('only the jobs in this list can write, each to the scopes it names', () => {
+  const writes = Object.entries(workflows).flatMap(([file, { jobs }]) =>
+    Object.entries(jobs).flatMap(([id, { permissions = {} }]) =>
+      Object.entries(permissions)
+        .filter(([, access]) => access !== 'read')
+        .map(([scope]) => `${file} ${id} ${scope}`),
+    ),
+  );
+  // Publishing and the deployment to GitHub Pages each need a token, in separate workflows.
+  const expected = [
+    'ci.yml dependency-review pull-requests',
+    'js_sdk_publish.yaml publish_js_sdk id-token',
+    'js_sdk_publish.yaml publish_js_sdk attestations',
+    'js_sdk_publish.yaml publish_js_sdk artifact-metadata',
+    'reference.yml deploy id-token',
+    'reference.yml deploy pages',
+    'security.yml gitleaks security-events',
+  ];
+  assert.deepEqual(new Set(writes), new Set(expected));
 });
 
 test('a manual run builds the package and stops before publishing', () => {
@@ -178,6 +201,22 @@ test('a manual run builds the package and stops before publishing', () => {
     group: '${{ github.workflow }}-${{ github.event_name }}',
     'cancel-in-progress': false,
   });
+});
+
+test('the site shows the API reference of a final release', () => {
+  assert.deepEqual(reference.on, { release: { types: ['published'] }, workflow_dispatch: null });
+  const { build, deploy } = reference.jobs;
+  assert.equal(build.if, "github.ref_type == 'tag' && !contains(github.ref_name, '-')");
+  assert.equal(deploy.needs, 'build');
+  assert.equal(deploy.environment.name, 'github-pages');
+  // Nothing of this repository runs beside the token that can change the site.
+  assert.deepEqual(
+    deploy.steps.map(({ uses }) => uses.split('@', 1)[0]),
+    ['actions/deploy-pages'],
+  );
+  for (const { steps } of [ci.jobs.check, build]) {
+    assert.ok(steps.some(({ run }) => run === 'pnpm run reference'));
+  }
 });
 
 test('a package is built only from a commit on main whose CI run passed', () => {
@@ -242,6 +281,12 @@ exit ${status}
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+test('every PR runs the mutation check on the lines that it changes', () => {
+  const { steps } = ci.jobs.check;
+  assert.equal(steps[0].with['fetch-depth'], 2);
+  assert.ok(steps.some(({ run }) => run === 'pnpm run test:mutation HEAD^1'));
 });
 
 test('missing secret scan endpoints cannot silently pass', () => {
