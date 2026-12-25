@@ -1,3 +1,4 @@
+/* oxlint-disable import/no-named-as-default-member -- The bridge puts these names on permit. */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
@@ -6,7 +7,10 @@ import permit, { ApproveError, LoginMethod } from '@permitio/permit-js';
 
 const common = createRequire(import.meta.url)('@permitio/permit-js');
 assert.equal(common.LoginMethod.cookie, LoginMethod.cookie);
-for (const sdk of [permit, common.default]) {
+assert.equal(permit.LoginMethod, LoginMethod);
+assert.equal(permit.ApproveError, ApproveError);
+// permit.default is how an ES module had to spell it up to 0.7.0, which was CommonJS only.
+for (const sdk of [permit, permit.default, common.default]) {
   assert.equal(await sdk.elements.logout(), false);
   assert.equal(typeof sdk.proxy.getProxy, 'function');
 }

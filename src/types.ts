@@ -1,3 +1,5 @@
+import type { ApproveError } from '#src/elements';
+
 export enum LoginMethod {
   bearer = 'bearer',
   header = 'header',
@@ -138,4 +140,10 @@ export interface PermitProxy {
 export interface Permit {
   elements: Elements;
   proxy: Proxy;
+  /** @deprecated Use the default import itself, not its `default`. Removed in 1.0. */
+  readonly default: Permit;
+  /** @deprecated Import `LoginMethod` from the package by its name. Removed in 1.0. */
+  readonly LoginMethod: typeof LoginMethod;
+  /** @deprecated Import `ApproveError` from the package by its name. Removed in 1.0. */
+  readonly ApproveError: typeof ApproveError;
 }
