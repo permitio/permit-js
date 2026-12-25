@@ -1,7 +1,7 @@
 /* oxlint-disable import/no-named-as-default-member -- The bridge puts these names on permit. */
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import permit, { ApproveError, LoginMethod } from '#src/index';
-import { ApproveError as ElementsApproveError } from '#src/elements';
+import { ApproveError as ElementsApproveError, PermitElements } from '#src/elements';
 
 test('Permit exists', () => {
   expect(permit).toBeInstanceOf(Object);
@@ -17,6 +17,14 @@ test('Permit elements has login', () => {
 
 test('Permit elements has logout', () => {
   expect(permit.elements.logout).toBeInstanceOf(Function);
+});
+
+test('help() names the address of the Elements documentation', () => {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const text = new PermitElements().help();
+  expect(text).toContain('https://docs.permit.io/embeddable-uis/overview/');
+  expect(info).toHaveBeenCalledWith(text);
+  info.mockRestore();
 });
 
 test('The entry point exports ApproveError', () => {

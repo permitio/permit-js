@@ -1,6 +1,7 @@
 import { postJson, REQUEST_MS, RequestTimeoutError } from '#src/post-json';
 import { type ApproveInterface, type LoginInterface, LoginMethod } from '#src/types';
 import { sendTokenToIframe } from '#src/send-token';
+import { warnOnce } from '#src/warn-once';
 
 // The embed origins Permit SaaS serves Elements from.
 // oxlint-disable-next-line typescript/no-inferrable-types -- Required for isolated declarations.
@@ -14,10 +15,12 @@ const LOGIN_FRAME_MS = 10_000;
 const AFTER_LOAD_MS = 3000;
 // How long logout() waits for its iframe before it resolves.
 const LOGOUT_WAIT_MS = 10_000;
-// How long the body of a failed approve may take: its status is known, so approve() does not
+// How long the body of an error answer may take: the call has already failed, so it does not
 // wait out the request's own limit. A body still unread then is cancelled: the request is
 // aborted, closing its connection.
 const ERROR_BODY_READ_MS = 2000;
+// How much of Permit's reason the error of a refused login shows.
+const LOGIN_REASON_LENGTH = 300;
 const ENV_ID = /^[0-9a-f]{32}$/u;
 
 /** An environment id as the embed host spells it (32 hex digits), or undefined. */
@@ -241,9 +244,12 @@ export class ApproveError extends Error {
   }
 }
 
-// ApproveError's `detail`, read from an error answer's body; undefined when the body has none or
-// is not read within ERROR_BODY_READ_MS, and then `abort`, the request's, is aborted.
-async function errorReason(response: Response, abort: AbortController): Promise<unknown> {
+// The JSON object in an error answer's body. It is empty when the body holds none or is not read
+// within ERROR_BODY_READ_MS, and then `abort`, the request's, is aborted.
+async function errorBody(
+  response: Response,
+  abort: AbortController,
+): Promise<Record<string, unknown>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stalled = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => {
@@ -255,18 +261,34 @@ async function errorReason(response: Response, abort: AbortController): Promise<
   try {
     body = await Promise.race([response.json(), stalled]);
   } catch {
-    return undefined;
+    return {};
   } finally {
     clearTimeout(timer);
   }
-  if (typeof body !== 'object' || body === null) {
-    return undefined;
+  return typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+}
+
+// ApproveError's `detail`, from the body of an error answer; undefined when it names no reason.
+function approveReason(body: Record<string, unknown>): unknown {
+  if ('detail' in body) {
+    return body['detail'];
   }
-  const fields = body as Record<string, unknown>;
-  if ('detail' in fields) {
-    return fields['detail'];
-  }
-  return typeof fields['message'] === 'string' ? fields['message'] : undefined;
+  return typeof body['message'] === 'string' ? body['message'] : undefined;
+}
+
+// Why Permit refused a login, from the body of its answer. Only a text is meant for a person.
+function loginReason(body: Record<string, unknown>): string | undefined {
+  return [body['error'], body['message'], body['detail']]
+    .find((value): value is string => typeof value === 'string' && value !== '')
+    ?.slice(0, LOGIN_REASON_LENGTH);
+}
+
+// The warning for the user key claim, which login() and approve() spell differently.
+function claimDeprecation(name: 'userKeyClaim' | 'user_key_claim'): string {
+  return (
+    `${name} is deprecated and will be removed in 1.0: Permit reads the claim from the ` +
+    "environment's JWKS settings. Delete the option."
+  );
 }
 
 export class PermitElements {
@@ -310,33 +332,41 @@ export class PermitElements {
     if (frontendOnly && tenant === undefined) {
       throw new Error('When using frontendOnly login, tenant must be defined');
     }
-    if (!frontendOnly && userKeyClaim !== undefined) {
-      console.warn('userKeyClaim will be used only when using frontendOnly login method');
-    }
     const json = frontendOnly
       ? { tenant_id: tenant, user_jwt: userJwt, user_key_claim: userKeyClaim }
       : { tenant };
 
+    // Only frontendOnly asks Permit itself. The answer of the app's own login route is not shown.
+    let reason: string | undefined;
     try {
-      return await postJson(loginUrl, requestHeaders, json, async (response) => {
+      return await postJson(loginUrl, requestHeaders, json, async (response, abort) => {
         if (!response.ok) {
+          if (frontendOnly) {
+            reason = loginReason(await errorBody(response, abort));
+          }
           throw new Error('The login was refused');
         }
         const data = await response.json();
         const value = frontendOnly ? data.redirect_url : data.url;
         if (typeof value !== 'string' || !value) {
+          if (frontendOnly) {
+            reason = loginReason(data);
+          }
           throw new TypeError('Missing login response URL');
         }
         return value;
       });
     } catch (error) {
       this.isConnected = false;
-      const message =
-        error instanceof RequestTimeoutError
-          ? `The Permit Elements login request took longer than ${REQUEST_MS / 1000} seconds`
-          : "Error while trying to login, make sure that you've created a login as route " +
-            'in your application and passed the right credentials';
-      // oxlint-disable-next-line preserve-caught-error -- It can quote the answer, a credential.
+      let message =
+        "Error while trying to login, make sure that you've created a login as route " +
+        'in your application and passed the right credentials';
+      if (error instanceof RequestTimeoutError) {
+        message = `The Permit Elements login request took longer than ${REQUEST_MS / 1000} seconds`;
+      } else if (reason !== undefined) {
+        message = `Error while trying to login: ${reason}`;
+      }
+      // oxlint-disable-next-line preserve-caught-error -- A cause could quote a credential.
       throw new Error(message);
     }
   }
@@ -389,6 +419,9 @@ export class PermitElements {
       permitApiUrl: givenApiUrl = PERMIT_API_URL,
       trustedOrigins = [],
     } = options;
+    if (options.userKeyClaim !== undefined) {
+      warnOnce(claimDeprecation('userKeyClaim'));
+    }
     const permitApiUrl = apiBase(givenApiUrl);
     if (permitApiUrl === undefined) {
       throw new Error(
@@ -398,8 +431,9 @@ export class PermitElements {
     }
     const trusted = trustedOrigins.map((entry) => trustedOrigin(entry));
     if (this.isConnected) {
-      console.info(
-        'Already connected, if you want to connect to another tenant, please logout first',
+      warnOnce(
+        'login() did nothing: this page is already connected. Call logout() before another ' +
+          'user or tenant logs in.',
       );
       return true;
     }
@@ -528,15 +562,25 @@ export class PermitElements {
     });
   };
 
-  approve = async ({
-    inviteCode,
-    email,
-    token,
-    envId,
-    user_key_claim = 'sub',
-    attributes = {},
-    permitApiUrl,
-  }: ApproveInterface): Promise<unknown> => {
+  approve = async (options: ApproveInterface): Promise<unknown> => {
+    const {
+      inviteCode,
+      email,
+      token,
+      envId,
+      user_key_claim = 'sub',
+      attributes = {},
+      permitApiUrl,
+    } = options;
+    if (options.user_key_claim !== undefined) {
+      warnOnce(claimDeprecation('user_key_claim'));
+    }
+    if (options.attributes !== undefined) {
+      warnOnce(
+        'attributes is deprecated and will be removed in 1.0: it is not applied. Set user ' +
+          'attributes from your backend.',
+      );
+    }
     const envHex = envIdHex(envId);
     if (envHex === undefined) {
       throw new Error('approve: envId must be a Permit environment id');
@@ -574,7 +618,7 @@ export class PermitElements {
           return text === '' ? '' : JSON.parse(text);
         }
         ({ status } = response);
-        throw new ApproveError(status, await errorReason(response, abort));
+        throw new ApproveError(status, approveReason(await errorBody(response, abort)));
       });
     } catch (error) {
       throw error instanceof ApproveError ? error : new ApproveError(status);
@@ -636,8 +680,10 @@ export class PermitElements {
   };
 
   help = (): string => {
-    const helpMessage = `Permit elements lets you display Permit elements in your application
-      To use this feature you need to follow these instructions: https://permit.io/docs/elements`;
+    const helpMessage =
+      'Permit elements lets you display Permit elements in your application.\n' +
+      'To use this feature, follow these instructions: ' +
+      'https://docs.permit.io/embeddable-uis/overview/';
     console.info(helpMessage);
     return helpMessage;
   };

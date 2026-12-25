@@ -183,3 +183,62 @@ test.each([{}, { url: '' }, { url: 42 }])(
     expect(console.error).not.toHaveBeenCalled();
   },
 );
+
+const LOGIN_FAILED =
+  "Error while trying to login, make sure that you've created a login as route in your " +
+  'application and passed the right credentials';
+
+function refuse(body: unknown, status = 400) {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(body, { status }));
+}
+
+test.each([
+  { body: { message: 'from message', title: 'a title' }, reason: 'from message' },
+  { body: { detail: 'from detail' }, reason: 'from detail' },
+  { body: { error: 'from error', message: 'from message' }, reason: 'from error' },
+  { body: { error: { code: 1 }, message: '', detail: 'from detail' }, reason: 'from detail' },
+  { body: { message: 'x'.repeat(301) }, reason: 'x'.repeat(300) },
+])("a refused frontendOnly login shows Permit's reason, case %#", async ({ body, reason }) => {
+  refuse(body);
+  await expect(new PermitElements().login(frontend)).rejects.toThrow(
+    new Error(`Error while trying to login: ${reason}`),
+  );
+  expect(console.error).not.toHaveBeenCalled();
+});
+
+test('a frontendOnly answer without an address shows its reason', async () => {
+  refuse({ redirect_url: null, error: 'User not found' }, 200);
+  await expect(new PermitElements().login(frontend)).rejects.toThrow(
+    new Error('Error while trying to login: User not found'),
+  );
+});
+
+test.each([
+  { detail: [{ loc: ['body', 'user_jwt'], msg: 'bad value', input: userJwt }] },
+  { detail: { user_jwt: userJwt }, error: 42, message: null },
+  {},
+  [],
+  null,
+  'text',
+])('a refused frontendOnly login shows only a reason that is a text, case %#', async (body) => {
+  refuse(body, 422);
+  await expect(new PermitElements().login(frontend)).rejects.toThrow(new Error(LOGIN_FAILED));
+});
+
+test('a frontendOnly refusal whose body never ends is reported after 2 seconds', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(stalled(400));
+  const login = expect(new PermitElements().login(frontend)).rejects.toThrow(
+    new Error(LOGIN_FAILED),
+  );
+  await vi.advanceTimersByTimeAsync(2000);
+  await login;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([bearer, header, { ...browser, token }])(
+  "$loginMethod does not show the text of the app's own login route",
+  async (options) => {
+    refuse({ message: 'from the login route' });
+    await expect(new PermitElements().login(options)).rejects.toThrow(new Error(LOGIN_FAILED));
+  },
+);

@@ -551,7 +551,7 @@ test('a login that cannot add its iframe stops listening', async () => {
 });
 
 test('a second login waits for the first, then finds it connected', async () => {
-  vi.spyOn(console, 'info').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   const elements = new PermitElements();
   const { login, iframe } = startLogin(elements);
   const second = elements.login({
@@ -568,7 +568,7 @@ test('a second login waits for the first, then finds it connected', async () => 
   await expect(login).resolves.toBe(true);
   await expect(second).resolves.toBe(true);
   expect(appended).toHaveLength(0);
-  expect(console.info).toHaveBeenCalledWith(expect.stringContaining('Already connected'));
+  expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('already connected'));
 });
 
 test('login, logout and login again run in that order', async () => {

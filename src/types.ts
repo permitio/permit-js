@@ -17,6 +17,10 @@ export interface LoginInterface {
   userJwt?: string;
   /** The environment's id (a UUID, with or without dashes), not its key. For frontendOnly. */
   envId?: string;
+  /**
+   * @deprecated Permit reads the claim from the environment's JWKS settings. Delete the option.
+   * Removed in 1.0.
+   */
   userKeyClaim?: string;
   /**
    * The deployment's API URL (http or https). Login answers are accepted from its embed
@@ -41,11 +45,16 @@ export interface ApproveInterface {
   email: string;
   token: string;
   envId: string;
+  /**
+   * @deprecated Permit reads the claim from the environment's JWKS settings. Delete the option.
+   * Removed in 1.0.
+   */
   user_key_claim?: string;
   /**
    * @deprecated approve() still sends it, but it is not applied: a user the approval
    * creates starts with no attributes, and an existing user keeps its own. Set a user's
-   * attributes from your backend, with an API key, through the Permit users API.
+   * attributes from your backend, with an API key, through the Permit users API. Removed in
+   * 1.0.
    */
   attributes?: object;
   /**
@@ -56,6 +65,12 @@ export interface ApproveInterface {
   permitApiUrl?: string;
 }
 
+/** Another name for LoginInterface. */
+export type LoginOptions = LoginInterface;
+
+/** Another name for ApproveInterface. */
+export type ApproveOptions = ApproveInterface;
+
 export interface FoAzInterface {
   proxyId: string;
   token: string;
@@ -63,8 +78,9 @@ export interface FoAzInterface {
 
 export interface Elements {
   /**
-   * Runs after any login() or logout() still running. Resolves true once connected or
-   * already connected; a supportsPrivateBrowser login resolves true once its login request
+   * Runs after any login() or logout() still running. Resolves true once connected. When
+   * already connected it resolves true and sends nothing: call logout() before another user or
+   * tenant logs in. A supportsPrivateBrowser login resolves true once its login request
    * returns, and then hands the token to the element iframe (isConnected stays false).
    * Rejects with the error page's message (a string) on an error answer, and with an Error
    * when an option the login method needs is missing, permitApiUrl is neither an http(s)
@@ -79,7 +95,7 @@ export interface Elements {
    * Approves the invite `inviteCode` with the invitee's `token`, and resolves to the answer's
    * JSON body (an empty string for an empty one). Rejects with a plain Error, before any
    * request, when envId is not a Permit environment id, permitApiUrl is not an http(s) URL or
-   * inviteCode is not an invite code; otherwise with an ApproveError (exported from the
+   * inviteCode is empty, `.` or `..`; otherwise with an ApproveError (exported from the
    * package), whose `status` is the HTTP status of an error answer and `detail` the backend's
    * reason.
    */
@@ -140,6 +156,7 @@ export interface PermitProxy {
 
 export interface Permit {
   elements: Elements;
+  /** @deprecated The service behind it no longer exists: every call rejects. Removed in 1.0. */
   proxy: Proxy;
   /** @deprecated Use the default import itself, not its `default`. Removed in 1.0. */
   readonly default: Permit;
