@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2019",
+    "lib": ["ES2019", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "types": [],
+    "strict": true,
+    "noEmit": true
+  },
+  "files": ["old-typescript.ts"]
+}

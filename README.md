@@ -12,8 +12,9 @@ has no dependencies.
 npm install @permitio/permit-js
 ```
 
-The package has an ES module, a CommonJS module and TypeScript declarations. Its code is ES2022,
-built for Chrome and Edge 107, Firefox 104, Safari 16 and later.
+The package has an ES module, a CommonJS module and TypeScript declarations. It runs in Chrome and
+Edge 107, Firefox 104, Safari 16 and later. Its code is ES2019, which older build tools such as
+webpack 4 can read, and the types need TypeScript 4.3 or newer.
 
 If several bundles on one page contain this SDK, give all of them the same version. Bundles with
 different versions don't share a login.
@@ -231,7 +232,8 @@ parameter. After the invited user has signed in to your application, `approve()`
 invitation with their JWT. Permit verifies the JWT against the [JWKS of the environment][jwks].
 
 ```ts
-import permit, { type ElementsError } from '@permitio/permit-js';
+import permit from '@permitio/permit-js';
+import type { ElementsError } from '@permitio/permit-js';
 
 export async function approveInvitation(email: string, token: string): Promise<string> {
   try {

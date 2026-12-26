@@ -45,7 +45,8 @@ pnpm test:mutation
 
 Use `pnpm format` to apply formatting. Write a regression test for a bug and check that it fails
 without the fix. Keep tests local with fake users and mocked network calls. Preserve both the
-ES module and CommonJS entry points, including their TypeScript declarations.
+ES module and CommonJS entry points, including their TypeScript declarations. Older build tools must
+be able to read them: `pnpm test:consumer` checks for ES2019 code and TypeScript 4.3 types.
 
 The [API reference](https://permitio.github.io/permit-js/) comes from the comments in `src`, the
 README and the migration guide. This command builds it in `tools/reference/dist`, and fails on a

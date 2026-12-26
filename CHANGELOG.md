@@ -3,6 +3,15 @@
 This log covers the [GitHub releases](https://github.com/permitio/permit-js/releases) of the
 Elements SDK, `@permitio/permit-js`, and two of the versions that are only on npm: 0.5.4 and 0.5.1.
 
+## [1.0.1](https://github.com/permitio/permit-js/releases/tag/1.0.1) · 2026-12-26
+
+### Fixed
+
+- Apps on older build tools, such as Create React App 4 with webpack 4, can build with this package.
+  The code is ES2019. It was ES2022 in 1.0.0 and ES2020 in 0.8.0, and versions 0.5 to 0.7 depended
+  on Ky, whose code is newer than ES2019 too. The supported browsers are the same.
+- The type declarations need TypeScript 4.3 or newer. In 0.8.0 and 1.0.0 they needed 4.5.
+
 ## [1.0.0](https://github.com/permitio/permit-js/releases/tag/1.0.0) · 2026-12-25
 
 The [migration guide](MIGRATION.md) shows each change with the code before and after. The ids below

@@ -1,8 +1,9 @@
 {
-  // The source runs in browsers: ES2022, without the types of Node.js. The DOM types also hold APIs
-  // that are newer than the oldest supported browser.
+  // The build has ES2019 syntax, which older build tools can read. The source runs in browsers
+  // with the APIs of ES2022, without the types of Node.js. The DOM types also hold APIs that are
+  // newer than the oldest supported browser.
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2019",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
