@@ -23,7 +23,7 @@ different versions don't share a login.
 | Package | Use it to | Runs in |
 | --- | --- | --- |
 | `@permitio/permit-js` | Log users in to Permit Elements and show an Element in your page | The browser |
-| [`permit-fe-sdk`][fe-sdk] | Show or hide parts of your own UI by the user's permissions | The browser |
+| [`permit-fe-sdk`][fe-sdk], the UI Permissions SDK | Show or hide parts of your own UI by the user's permissions | The browser |
 | [`permitio`][node-sdk] | Check permissions, sync users and create the Elements login on your server | Node.js |
 
 `permitio` needs a Permit API key, so never load it in a page. For other server languages, see
