@@ -3,7 +3,7 @@
 This guide covers the upgrade of the Elements SDK, `@permitio/permit-js`, from 0.5, 0.6, 0.7 or
 0.8. It describes the changes we know. The
 [guide on `main`](https://github.com/permitio/permit-js/blob/main/MIGRATION.md) can have later
-additions.
+additions. For 0.4, follow the entries for 0.5.
 
 The import, `permit.elements.login()` and an iframe of your own after a cookie, bearer, header or
 `frontendOnly` login work as before. Most apps change how they switch tenants (A1), read the result
@@ -11,7 +11,7 @@ of `logout()` (A2) and handle errors (E1).
 
 ## Upgrade
 
-1. Install 1.0: `npm install @permitio/permit-js@1`.
+1. Install 1.0.1 or later: `npm install @permitio/permit-js@1`.
 2. Run your type check. [Changes that TypeScript finds](#changes-that-typescript-finds) explains its
    errors.
 3. Go through [Changes that TypeScript does not find](#changes-that-typescript-does-not-find). They
@@ -21,9 +21,12 @@ of `logout()` (A2) and handle errors (E1).
 A coding agent can do this with the
 [skill in this package](skills/permit-js-1-migration/SKILL.md).
 
-1.0 is ES2022 code, built for Chrome and Edge 107, Firefox 104, Safari 16 and later. 0.8 was ES2020
-code, and earlier versions ES2015. For older browsers, let your bundler compile this package too.
-The type declarations need TypeScript 4.5 or newer.
+1.0 runs in Chrome and Edge 107, Firefox 104, Safari 16 and later. For older browsers, compiling
+this package is not enough: they can lack `Object.hasOwn()` and `String.prototype.replaceAll()`.
+
+The code of 1.0.1 is ES2019, which older build tools such as webpack 4 can read, and its types need
+TypeScript 4.3 or newer. 1.0.0 is ES2022 code and needs TypeScript 4.5: webpack 4 and Create React
+App 4 can't build it, and an older TypeScript reports `TS1005`.
 
 ## Changes that TypeScript does not find
 
@@ -34,14 +37,23 @@ logs in and replaces the session of the page.
 
 - Call it when your user signs in or changes the tenant: once for the page, not once for each
   component or render.
+- When components on several routes need a login, let them share the promise of one `login()` for
+  each tenant. `isConnected` doesn't say which tenant it is, and is `false` while a `login()` runs.
 - Delete a `logout()` whose only purpose is to let the next `login()` run. Keep the one that runs
-  when your user signs out.
+  when your user signs out. If there is none, add it (A2).
 - Before you switch, remove the iframes you added yourself. The SDK removes only those of `mount()`.
-- When a login fails, the earlier session can still be there at Permit. `logout()` ends it.
+- If your code remembers which tenant is logged in, clear that before each `login()`, and set it
+  when that login has succeeded. Otherwise it can skip a login that the page needs.
+- `login()` and `logout()` run one after the other, in the order of the calls. A queue of your own
+  can go.
+- When a login fails, the page has no login, but the earlier session can still be there at Permit.
+  To go back to the earlier tenant, log in to it again, but not once your user is signing out:
+  that login would run after the `logout()` and open a new session. `logout({ envId })` ends the
+  session.
 - A login to another environment ends the session of the earlier one in the background, and doesn't
   report the result. The `login()` after it waits until that is over: normally a moment, and at most
-  10 seconds. A page that reloads right away can cancel it. If any of this matters, call `logout()` first and read its
-  result.
+  10 seconds. A page that reloads right away can cancel it. If any of this matters, call
+  `logout()` first and read its result.
 
 ```ts
 // Before (0.5 to 0.8)
@@ -73,14 +85,29 @@ export async function switchTenant(tenant: string): Promise<void> {
 ### A2 · `logout()` is true only when Permit confirmed it
 
 `logout()` resolved `true` at once in 0.5, and after a wait of up to 10 seconds in 0.6 to 0.8. In
-1.0 it takes a moment, and `true` means that Permit confirmed the end of the session. `false` means
-that it did not within 10 seconds, or that this page knows no session.
+1.0 it takes a moment, and `true` means that Permit confirmed the end of the session.
+`logout({ envId })` gives `true` also when the browser had no session. `false` means that Permit did
+not confirm within 10 seconds, or that you passed no `envId` and this page knows no session.
 
 After a `supportsPrivateBrowser` login the result is always `false`: the token of an element stays
 valid until it expires. `logout({ envId })` still ends a cookie session of that environment.
 
-The page knows the session of its own `login()`. After a reload, pass `envId`. With a deployment
-other than Permit's cloud, pass its addresses too (C3).
+Check every place where your app signs its user out, also where it deletes the account:
+
+- Each one needs a `logout()`, also when your app had none with 0.x. Without it the Elements session
+  stays open in the browser, for up to 24 hours.
+- Pass `envId`: only the page that called `login()` knows the session, not the page after a reload.
+  With a deployment other than Permit's cloud, pass its addresses too (C3). So a page with a
+  sign-out needs these values even when the rest of its data didn't load.
+- End your app's own session whatever `logout()` does. `false` must not stop your user. It can also
+  reject: with `INVALID_OPTIONS`, for example for an empty `envId`, or when an `import()` of the
+  package fails.
+- Wait for the result before the page goes away. That can take 10 seconds when Permit doesn't
+  answer, and longer while a `login()` still runs, because `logout()` waits for it. So show that the
+  sign-out is running. The browser's back button can bring that page back as it was: reload it when
+  its `pageshow` event has `persisted`.
+- The tabs of a browser share the session. One `logout()` ends it for all of them, and a `login()`
+  in another tab after that opens a new one.
 
 ```ts
 // Before (0.5 to 0.8)
@@ -97,8 +124,12 @@ export async function signOut(): Promise<void> {
 import permit from '@permitio/permit-js';
 
 export async function signOut(envId: string): Promise<void> {
-  const isConfirmed = await permit.elements.logout({ envId });
-  if (!isConfirmed) console.warn('Permit did not confirm the end of the Elements session.');
+  try {
+    const isConfirmed = await permit.elements.logout({ envId });
+    if (!isConfirmed) console.warn('Permit did not confirm the end of the Elements session.');
+  } catch (error) {
+    console.error(error);
+  }
   window.location.assign('/signed-out');
 }
 ```
@@ -108,7 +139,7 @@ export async function signOut(envId: string): Promise<void> {
 `login()` and `logout()` remove the elements that `mount()` added. `mount()` throws
 `INVALID_OPTIONS` while one of them runs, after a login that failed and after `logout()`. So
 components that each log in and show an element take each other's element away. Log in once, wait
-for it, then mount all of them.
+for it, then mount all of them. Load an iframe of your own only after the login too.
 
 After a reload, a session with a cookie is still there: `mount()` works without a new `login()`.
 
@@ -203,7 +234,14 @@ export const logIn = (tenant: string): Promise<boolean> =>
 
 Every call that takes `envId` refuses an environment key with `INVALID_OPTIONS`. The id is a UUID,
 with or without dashes. The dashboard's **Generate Code** dialog shows it as `envId` in the address
-of the iframe. If you build that address yourself, `elementUrl()` does it for you.
+of the iframe.
+
+Name the same environment in `login()`, for the elements, in `approve()` and in `logout()`.
+`mount()` refuses another one after most logins, but `elementUrl()` can't notice it.
+
+An address that you build yourself still works when its `envId` is the id. `elementUrl()` builds it
+for you. It throws `INVALID_OPTIONS` for a value it can't use, so catch that where you render the
+address. It leaves out `darkMode: false` and the dashes of `envId`, which a test can notice.
 
 ```ts
 // Before (0.5 to 0.8)
@@ -261,9 +299,15 @@ refuses a `frontendOnly` login, `message` no longer names the user or the tenant
 | `Error('The Permit Elements login did not answer…')`, `Error('The login page gave no answer…')`; 0.5 never settled | `TIMEOUT` after 10 seconds, or `INVALID_RESPONSE` 3 seconds after a page without an answer has loaded |
 | `Error('When using … must be defined')` | `INVALID_OPTIONS` |
 
+- A reason that you keep to show it was a string, and is an object now. React throws when you render
+  that, so keep your own text or the `code`.
 - Don't use `instanceof`: a page can hold the ES module and the CommonJS file of the package, each
   with its own class.
-- `message` can contain the user's or tenant's key: show it as text, not as HTML.
+- `message` is written for developers, and can contain the user's or tenant's key. Log it, and show
+  your users a text of your own: one for each `code` that you expect, and one for the rest.
+- When a `cookie` login route answers an error itself, the code is `INVALID_RESPONSE`, 3 seconds
+  after its page has loaded. The SDK can't see the status. W2 says what to answer when Permit
+  refuses the user.
 - A refused `frontendOnly` login can have the `status` 200, because Permit also refuses in a 200
   answer.
 - When your page removes the hidden login iframe, `login()` rejects at once with
@@ -285,9 +329,9 @@ export function loginErrorText(error: unknown): string {
 import type { ElementsError } from '@permitio/permit-js';
 
 export function loginErrorText(error: unknown): string {
-  if (!(error instanceof Error)) return 'The login failed.';
-  const { code, message } = error as ElementsError;
-  return code === 'USER_NOT_FOUND' ? 'Ask your admin for access.' : message;
+  console.error(error);
+  const { code } = error as ElementsError;
+  return code === 'USER_NOT_FOUND' ? 'Ask your admin for access.' : 'The login failed.';
 }
 ```
 
@@ -297,7 +341,7 @@ export function loginErrorText(error: unknown): string {
   was a plain `Error`.
 - An HTTP error rejects with an `ApproveError`, code `APPROVE_REFUSED`, with `status` and `detail`.
   `message` is Permit's own text now, without `Error while trying to approve invite (403): ` before
-  it. A list of reasons is only in `detail`.
+  it. A list of reasons is only in `detail`, and each has its text in `msg`.
 - A 2xx answer without the user's `id` and `key` rejects with an `ApproveError`, code
   `INVALID_RESPONSE`. It has a `status` too, so a `status` no longer means a refusal.
 - After `INVALID_RESPONSE`, `REQUEST_FAILED`, `TIMEOUT` or a 5xx `status`, the invitation may have
@@ -330,12 +374,13 @@ export function approveErrorText(error: unknown): string {
 ### E3 · An empty or unknown option is refused
 
 An option that is an empty string, `null` or of another type, such as a number as `tenant`, rejects
-with `INVALID_OPTIONS`. 0.x left out an empty `tenant` of a cookie login. Leave an option out, or
-pass `undefined`, when you have no value.
+with `INVALID_OPTIONS`, in `logout({ envId })` too. 0.x left out an empty `tenant` of a cookie
+login. Leave an option out, or pass `undefined`, when you have no value.
 
-So does an option that the call doesn't know, for example a misspelled `permitApiURL`, which 0.x
-ignored. TypeScript doesn't find one in an object that you build before the call. An unknown
-`loginMethod` and `headers` with one name in two spellings are refused too.
+So does an option that the call doesn't know. 0.x ignored it. It can be a misspelled `permitApiURL`,
+or a key of your own in a settings object that you spread into the call: pass on only the options.
+TypeScript doesn't find either in an object that you build before the call. An unknown `loginMethod`
+and `headers` with one name in two spellings are refused too.
 
 ```ts
 // Before (0.5 to 0.8)
@@ -363,10 +408,17 @@ export const logIn = (tenant?: string): Promise<boolean> =>
 
 ### C3 · Another deployment passes both of its addresses
 
-Only the addresses of Permit's cloud are built in. For any other deployment, for example a local or
-staging stack, pass `permitApiUrl` and `embedUrl`. `login()` refuses one without the other with
+Only the addresses of Permit's cloud are built in, so an app on the cloud passes none. Its own
+`https://api.permit.io` alone is fine too. For any other deployment, for example a local or staging
+stack, pass `permitApiUrl` and `embedUrl`. `login()` refuses one of them alone with
 `INVALID_OPTIONS`, and so do `approve()` and `logout({ envId })` for an `embedUrl` alone. Neither
 address can have a query or a fragment.
+
+Don't let `embedUrl` fall back to `https://embed.permit.io`, in your code, in `.env.example` or in a
+Compose file. Next to the address of your own API, that value says that your API is a proxy to the
+cloud (C5). Then nothing is refused: `login()` fails later with `INVALID_RESPONSE`, and
+`logout({ envId })` asks the cloud to end the session. Pass `undefined` for an address that isn't
+set, so that `login()` can name the mistake.
 
 Keep both in one object and pass it to every call. A call that gets none uses those of the last
 `login()` call in this page. After a reload there is none, so pass them again.
@@ -398,15 +450,17 @@ export const logIn = (): Promise<boolean> =>
 
 ### C5 · A proxy on another host passes `embedUrl` too
 
-This is about a server of yours that forwards requests to Permit's cloud. When it is on the site of
-your page, nothing changes: `permitApiUrl` is its path, such as `/permit-api`, or its full address.
+This is about a server of yours that forwards requests to Permit's cloud. When it is on the origin
+of your page, nothing changes: `permitApiUrl` is its path, such as `/permit-api`, or its full
+address.
 
-On another host or port, also pass `embedUrl: 'https://embed.permit.io'`. An address elsewhere that
-comes alone can be another deployment whose `embedUrl` is missing (C3), so `login()` refuses it.
-0.x accepted it.
+On another origin, also when that is only another subdomain or port, pass
+`embedUrl: 'https://embed.permit.io'` too. An address elsewhere that comes alone can be another
+deployment whose `embedUrl` is missing (C3), so `login()` refuses it. 0.x accepted it.
 
 Only the request of a `frontendOnly` login goes to the proxy. The hidden iframes of `login()` and
-`logout()`, the request of `approve()` and the Elements go to Permit directly.
+`logout()`, the request of `approve()` and the Elements go to Permit directly. So the other calls
+need neither address, also after a reload: without them they use Permit's cloud.
 
 ```ts
 // Before (0.5 to 0.8)
@@ -457,8 +511,15 @@ export const body = { email: 'invited-user@example.com' };
 
 For a bearer or header login, the `url` that your login route answers must be the `redirect_url`
 that `loginAs` of your server SDK gave. With another address, such as a page of your app that
-redirects to it, `login()` rejects with `INVALID_RESPONSE`. Your login route itself may still
-redirect.
+redirects to it, `login()` rejects with `INVALID_RESPONSE`. When nothing else opens that page,
+delete it, with its links and tests. Your login route itself may still redirect. The address logs
+the user in, so keep it out of logs, also those of a client that calls your route. If that page was
+there to hide the address from a log, check that log.
+
+When Permit refuses the user, `loginAs` doesn't fail. Its answer has an `error` and no `token`, and
+its `redirect_url` leads to a page that tells `login()` the reason. Pass that address on like any
+other, for a `cookie` login too, and don't require a `token`. If your route answers an error of its
+own instead, `login()` can't say `USER_NOT_FOUND`.
 
 ```ts
 // Before (0.5 to 0.8)
@@ -478,16 +539,17 @@ export const routes = {
 ### W3 · A `frontendOnly` login and `approve()` follow no redirect
 
 Their requests fail with `REQUEST_FAILED` when the server behind `permitApiUrl` redirects them, for
-example from `http` to `https`. Pass the final address.
+example from an old path of your proxy to a new one. Pass the final address. Leave the redirect on
+your server until no page from before the upgrade is open any more.
 
 ```ts
 // Before (0.5 to 0.8)
-export const permitApiUrl = 'http://permit-api.example.com';
+export const permitApiUrl = '/permit-api';
 ```
 
 ```ts
 // After (1.0)
-export const permitApiUrl = 'https://permit-api.example.com';
+export const permitApiUrl = '/api/permit-cloud';
 ```
 
 ### W4 · `logout()` waits for a message, not for a page
@@ -495,15 +557,29 @@ export const permitApiUrl = 'https://permit-api.example.com';
 This is about tests with a stand-in for Permit. `logout()` opens `/v2/auth/logout?notify=1`, and
 takes one of two answers: a page that posts `{ message_type: 'logged_out' }` to its parent, or an
 empty answer with status 204. After an empty one it opens `/v2/healthy` on the same origin, which
-must have a page. With a stand-in that answers another page, `logout()` resolves `false`.
+must have a page. With a stand-in that answers another page, `logout()` resolves `false`. Most tests
+still pass then, so check in one that it resolves `true`. An app that calls `logout()` for the first
+time needs this page in its stand-in too.
 
 `login()` and `logout()` remove their hidden iframe as soon as it answered. WebKit can report its
-request as cancelled then, so a test that fails on failed requests must allow those of both calls.
+request as cancelled then, and Chromium reports an empty answer as `net::ERR_ABORTED`. So a test
+that fails on failed requests must allow those of both calls.
 
-A stand-in for the login page must post its success from the origin of the environment,
-`https://<envId without dashes>.embed.api.permit.io`. When the host of `permitApiUrl` is localhost
-or an IP address, that is the origin of `permitApiUrl` itself. `login()` no longer takes a success
-from `https://embed.permit.io`.
+A stand-in for the login page posts `{ success: true }` to its parent. It must do that from the
+origin of the environment, `https://<envId without dashes>.embed.api.permit.io`. When the host of
+`permitApiUrl` is localhost or an IP address, that is the origin of `permitApiUrl` itself. `login()`
+no longer takes a success from `https://embed.permit.io`. A refused login posts
+`{ success: false, error: 'User not found. user_id=example-user' }`, from that origin or from the
+origin of `embedUrl`. Behind a proxy (C5) the origin of the environment is always the one of
+Permit's cloud, so a test has to answer that address in the browser, for example with Playwright's
+`page.route()`.
+
+After a `supportsPrivateBrowser` login, `mount()` posts `{ type: 'permitToken', permitToken }` to
+the element. A stand-in for the element answers its parent with `{ type: 'permitTokenReceived' }`.
+Without that answer, the console shows an error after 30 seconds.
+
+A test with these pages needs a real browser. jsdom loads no page in an iframe by default, and its
+messages don't say which window sent them.
 
 ```ts
 // Before (0.5 to 0.8): the page of the stand-in, by its address
@@ -639,7 +715,11 @@ export const logIn = (): Promise<boolean> =>
 
 - `userKeyClaim` in `login()` and `user_key_claim` in `approve()`: delete the option. Permit reads
   the claim from the environment's [JWKS settings][claim], and `sub` when they name none. If you
-  pass another claim, set it there before you upgrade.
+  pass another claim, set it there before you upgrade. The docs say which claims Permit takes:
+  `email`, for example, only from a token with a verified email.
+- One setting serves both calls. When they named different claims, or one named none and used `sub`,
+  the key of some users changes. Permit doesn't find a user who exists under the old key, so check
+  those users before you upgrade.
 - `attributes` in `approve()`: delete the option. It was not applied. Set the attributes of a user
   from your backend.
 
@@ -675,8 +755,9 @@ export const logIn = (userJwt: string, tenant: string, envId: string): Promise<b
 
 ### A9 · `permit.proxy` is removed
 
-Its service no longer exists, so its calls already failed. Call your own backend, and check the
-permission there with a [server SDK](https://docs.permit.io/sdk/sdks-overview/).
+Its service no longer exists, so its calls already failed. Call your own backend, with the session
+or token that it takes from your other pages, and check the permission there with a
+[server SDK](https://docs.permit.io/sdk/sdks-overview/).
 
 ```ts
 // Before (0.5 to 0.8)
@@ -696,8 +777,15 @@ export const readDocument = (token: string): Promise<Response> =>
 
 ### C1 · `window._permit` is gone
 
-Import the package where you need it. Two copies of one version on a page share the login. Two
-different versions don't, so load one version. 0.8 has `window._permit` too, but not in its types.
+Import the package where you need it. A classic script can't: make it a module, or move its code
+into your bundle.
+
+Two copies of one version on a page share the login. Two different versions don't, so load one
+version. 0.8 has `window._permit` too, but not in its types.
+
+0.x printed a warning when a server imported it, for example during server rendering. 1.0 prints
+none, so an `import()` that only avoided the warning can become a normal import. The calls still
+need a page.
 
 ```ts
 // Before (0.5 to 0.7)
@@ -721,6 +809,9 @@ In an ES module project, the default import of 0.5 to 0.7 was the whole module, 
 
 `require('@permitio/permit-js').default` stays.
 
+A test mock written for 0.x can hold the SDK under `default` twice. Now it is the default export
+itself, as in `{ default: { elements } }`.
+
 ```ts
 // Before (0.5 to 0.8)
 import permit from '@permitio/permit-js';
@@ -740,7 +831,9 @@ export const logOut = (): Promise<boolean> => permit.elements.logout();
 Imports of `@permitio/permit-js/dist/*` stopped working in 0.8. Import from `@permitio/permit-js`.
 
 The package has no dependencies any more. Delete the overrides that your package manager has for its
-`axios` or `ky`, and add these packages to your own dependencies if your code imports them.
+`axios` or `ky`. First look who else uses them, for example with `pnpm why axios`: `permitio` and
+`permit-fe-sdk` use `axios` too, and an override can be there for them. If your own code imports one
+of the two, add it to your own dependencies.
 
 ```ts
 // Before (0.5 to 0.7)
@@ -776,7 +869,8 @@ export const logIn = (options: LoginInterface): Promise<boolean> => permit.eleme
 
 ```ts
 // After (1.0)
-import permit, { type LoginOptions } from '@permitio/permit-js';
+import permit from '@permitio/permit-js';
+import type { LoginOptions } from '@permitio/permit-js';
 
 export const logIn = (options: LoginOptions): Promise<boolean> => permit.elements.login(options);
 ```
@@ -840,7 +934,7 @@ export async function approve(inviteCode: string, token: string): Promise<string
 `LoginOptions` is a union: each method has its required options and refuses those of the others.
 Delete the options that the method doesn't use. Without `loginMethod` the login is a cookie login,
 which takes no `token`, `headers`, `userJwt` or `envId`. For `supportsPrivateBrowser`, pass `token`
-or `headers`, not both.
+or `headers`, not both. 0.x sent only the headers when it got both, so keep those.
 
 `Omit<LoginOptions, 'loginMethod'>` keeps only the options that all methods share. Build the whole
 object for each method, as here.

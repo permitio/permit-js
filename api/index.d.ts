@@ -164,9 +164,10 @@ interface Elements {
   readonly login: (options: LoginOptions) => Promise<true>;
   /**
    * Removes the mounted elements and ends the session. Resolves true only when Permit
-   * confirmed that the session ended; false when there was none to end, when Permit did not
-   * confirm within 10 seconds, and always after a `supportsPrivateBrowser` login, whose token
-   * stays valid until it expires.
+   * confirmed that the session ended, with `envId` also when the browser had none. Resolves false
+   * without `envId` when this page knows no session, when Permit did not confirm within 10
+   * seconds, and always after a `supportsPrivateBrowser` login, whose token stays valid until it
+   * expires.
    * Rejects only when its options are invalid or there is no page to end the session in.
    */
   readonly logout: (options?: LogoutOptions) => Promise<boolean>;
