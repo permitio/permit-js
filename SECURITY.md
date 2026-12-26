@@ -44,15 +44,15 @@ one:
 
 ```sh
 npm audit signatures
-npm view @permitio/permit-js@1.0.0 dist.attestations
+npm view @permitio/permit-js@1.0.1 dist.attestations
 ```
 
 From 0.8.0, the workflow also attests the package archive on GitHub. With the GitHub CLI, check
 that an archive came from it:
 
 ```sh
-npm pack @permitio/permit-js@1.0.0
-gh attestation verify permitio-permit-js-1.0.0.tgz --repo permitio/permit-js \
+npm pack @permitio/permit-js@1.0.1
+gh attestation verify permitio-permit-js-1.0.1.tgz --repo permitio/permit-js \
   --signer-workflow permitio/permit-js/.github/workflows/js_sdk_publish.yaml
 ```
 

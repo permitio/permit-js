@@ -1,6 +1,6 @@
 {
   "name": "@permitio/permit-js",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Elements SDK: log users in to Permit Elements and embed them",
   "keywords": [
     "authorization",
@@ -47,7 +47,7 @@
   },
   "scripts": {
     "build": "tsdown --fail-on-warn",
-    "lint": "oxlint --deny-warnings src test e2e vitest.config.ts",
+    "lint": "oxlint --deny-warnings src test e2e tsdown.config.ts vitest.config.ts",
     "format": "oxfmt --write src test e2e *.ts *.json .ox*.json pnpm-workspace.yaml",
     "format:check": "oxfmt --check src test e2e *.ts *.json .ox*.json pnpm-workspace.yaml",
     "typecheck": "tsc && tsc -p test && tsc -p e2e",
@@ -65,38 +65,18 @@
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "22.20.8",
     "@vitest/coverage-v8": "5.1.2",
+    "acorn": "8.19.2",
     "esbuild": "0.28.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "publint": "0.3.25",
     "tsdown": "0.23.10",
     "typescript": "7.1.2",
+    "typescript-4.3": "npm:typescript@4.3.5",
     "vite": "8.4.3",
     "vitest": "5.1.2",
     "webpack": "5.114.0",
     "yaml": "2.9.1"
-  },
-  "tsdown": {
-    "attw": {
-      "profile": "strict"
-    },
-    "dts": true,
-    "entry": [
-      "src/index.ts"
-    ],
-    "format": [
-      "esm",
-      "cjs"
-    ],
-    "platform": "neutral",
-    "publint": true,
-    "target": [
-      "es2022",
-      "chrome107",
-      "edge107",
-      "firefox104",
-      "safari16"
-    ]
   },
   "devEngines": {
     "runtime": {

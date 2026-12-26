@@ -6,6 +6,6 @@
     "isolatedDeclarations": false,
     "declaration": false
   },
-  "include": ["**/*.ts", "../vitest.config.ts"],
+  "include": ["**/*.ts", "../tsdown.config.ts", "../vitest.config.ts"],
   "exclude": ["consumer"]
 }

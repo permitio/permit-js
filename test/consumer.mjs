@@ -10,7 +10,7 @@ import { build as buildWithEsbuild } from 'esbuild';
 import { build as buildWithVite } from 'vite';
 import webpack from 'webpack';
 
-const GZIP_LIMIT = 6700;
+const GZIP_LIMIT = 6800;
 const FILES = [
   'LICENSE',
   'MIGRATION.md',
@@ -94,6 +94,16 @@ try {
     assert.equal(status, 0, `The public types in ${file} changed. ${hint}`);
   }
   run('tsc');
+
+  // Older build tools must be able to read the code and the types. Webpack 4 stops at ES2019.
+  run('acorn', '--ecma2019', '--silent', '--module', join(sdk, 'dist/index.js'));
+  run('acorn', '--ecma2019', '--silent', join(sdk, 'dist/index.cjs'));
+  run(
+    process.execPath,
+    resolve('node_modules/typescript-4.3/bin/tsc'),
+    '-p',
+    'old-typescript.json',
+  );
 
   const entries = ['import.js', 'require.cjs'];
   for (const entry of entries) {

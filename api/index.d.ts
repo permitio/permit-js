@@ -210,4 +210,5 @@ export declare class ApproveError extends ElementsError {
     detail?: unknown;
   });
 }
-export { type ApproveOptions, type ApprovedUser, type BearerLogin, type CookieLogin, type DeploymentOptions, type ElementOptions, type Elements, type ElementsErrorCode, type FrontendOnlyLogin, type HeaderLogin, type LoginOptions, type LogoutOptions, type MountedElement, type PermitJs, type PrivateBrowserLogin, permit as default };
+export type { ApproveOptions, ApprovedUser, BearerLogin, CookieLogin, DeploymentOptions, ElementOptions, Elements, ElementsErrorCode, FrontendOnlyLogin, HeaderLogin, LoginOptions, LogoutOptions, MountedElement, PermitJs, PrivateBrowserLogin };
+export { permit as default };
