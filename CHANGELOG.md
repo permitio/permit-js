@@ -42,7 +42,7 @@ upgrade. Both are in the npm package.
 - Only the addresses of Permit's cloud are built in. Another deployment, a staging one included,
   passes `permitApiUrl` and `embedUrl`.
   [C3](MIGRATION.md#c3--another-deployment-passes-both-of-its-addresses)
-- A proxy to Permit's cloud that is not on the site of your page passes
+- A proxy to Permit's cloud that is not on the origin of your page passes
   `embedUrl: 'https://embed.permit.io'` too.
   [C5](MIGRATION.md#c5--a-proxy-on-another-host-passes-embedurl-too)
 - The login route of a bearer or header login answers the address that `loginAs` gave.
