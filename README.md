@@ -74,6 +74,8 @@ try {
 | `supportsPrivateBrowser` | The browser refuses Permit's cookie | `loginUrl`, and `token` or `headers` if your route needs them | `POST`, answers `{ "url": element_bearer_token }` |
 
 - `redirect_url` and `element_bearer_token` are fields of the answer of `loginAs`.
+- When Permit refuses the user, `loginAs` still answers: with an `error`, without a token, and with
+  a `redirect_url` whose page tells `login()` the reason. Pass that address on like any other.
 - Every method takes `tenant`. Your login route gets it in the query for `cookie`, and in the JSON
   body for the others.
 - `envId` is always the environment's id, not its key.
@@ -194,9 +196,12 @@ if (!isConfirmed) console.warn('Permit did not confirm the end of the Elements s
 - `logout()` without options ends the browser's session in each environment that this page logged in
   to. After a reload the page knows none, and a login that failed can have opened one, so pass
   `envId`.
-- It resolves `true` only when Permit confirmed the end of the session. It resolves `false` when
-  there was none to end, when Permit did not confirm within 10 seconds, and after
-  `supportsPrivateBrowser`, which has no cookie session.
+- It resolves `true` only when Permit confirmed the end of the session. With `envId`, that is also
+  when the browser had none. It resolves `false` when you pass no `envId` and this page knows no
+  session, when Permit did not confirm within 10 seconds, and after `supportsPrivateBrowser`, which
+  has no cookie session.
+- It rejects when an option is wrong, for example an empty `envId`. End your application's own
+  session then too.
 - `logout()` does not end the token of a `supportsPrivateBrowser` login: it stays valid at Permit
   for up to 24 hours.
 
@@ -221,8 +226,9 @@ if (!isConfirmed) console.warn('Permit did not confirm the end of the Elements s
 - A minor release may add a code, so keep a default branch.
 - Compare `code`, not `instanceof`: a page can hold the ES module and the CommonJS module, each with
   its own class.
-- `message` can contain the user's or the tenant's key. Show it as text, not as HTML. It never
-  contains what your login route answered.
+- `message` is written for developers, so show your users a text of your own. It can contain the
+  user's or the tenant's key: if you show it, show it as text, not as HTML. It never contains what
+  your login route answered.
 
 ## Approve an invitation
 
@@ -284,7 +290,7 @@ place of `api.permit.io` and `embed.permit.io`. On localhost or an IP address, t
 also takes the place of `https://*.embed.api.permit.io`.
 
 If your own server forwards requests to Permit's cloud, pass its address as `permitApiUrl`: a path
-such as `/permit-api`, or the full address. When it is not on the site of your page, also pass
+such as `/permit-api`, or the full address. When it is not on the origin of your page, also pass
 `embedUrl: 'https://embed.permit.io'`. Only the request of a `frontendOnly` login goes there.
 
 ## Help
